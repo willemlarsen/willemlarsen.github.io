@@ -1,6 +1,8 @@
 import re
+import struct
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 BLANK_LINES = re.compile(r"\n(?:[ \t]*\n)+")
 HEADER_LINE = re.compile(r"([a-z]+):[ \t]*(.*)")
@@ -11,6 +13,16 @@ IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.(jpg|jpeg|png)", re.IGNORE
 DEFAULT_SLUG_LIMIT = 60
 REQUIRED_FIELDS = ("title", "date", "image", "alt")
 KNOWN_KEYS = (*REQUIRED_FIELDS, "slug")
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+JPEG_START = b"\xff\xd8"
+PNG_HEADER = struct.Struct(">4sII")
+PNG_HEADER_OFFSET = 12
+JPEG_SEGMENT_LENGTH = struct.Struct(">H")
+JPEG_FRAME_SIZE = struct.Struct(">HH")
+JPEG_MARKER_PREFIX = 0xFF
+JPEG_FRAME_MARKERS = range(0xC0, 0xD0)
+JPEG_NON_FRAME_MARKERS = (0xC4, 0xC8, 0xCC)
+EXTENSION_FORMATS = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg"}
 
 
 class PostError(Exception):
@@ -152,3 +164,71 @@ def _paragraphs(body):
 
 def _paragraph(block):
     return "\n".join(line.rstrip() for line in block.splitlines()).strip()
+
+
+def image_size(path):
+    data = _image_bytes(path)
+    read_size = _size_reader(data, path)
+    try:
+        return _positive(read_size(data))
+    except (struct.error, IndexError, ValueError):
+        raise PostError(f"{path}: truncated or malformed image header") from None
+
+
+def _image_bytes(path):
+    try:
+        return Path(path).read_bytes()
+    except OSError:
+        raise PostError(f"{path}: unreadable image") from None
+
+
+def _size_reader(data, path):
+    image_format = _image_format(data)
+    if image_format is None:
+        raise PostError(f"{path}: truncated or malformed image header")
+    if EXTENSION_FORMATS.get(Path(path).suffix.lower()) != image_format:
+        raise PostError(f"{path}: extension does not match the image format")
+    return _png_size if image_format == "png" else _jpeg_size
+
+
+def _image_format(data):
+    if data.startswith(PNG_SIGNATURE):
+        return "png"
+    if data.startswith(JPEG_START):
+        return "jpeg"
+    return None
+
+
+def _positive(size):
+    if min(size) < 1:
+        raise ValueError(size)
+    return size
+
+
+def _png_size(data):
+    chunk, width, height = PNG_HEADER.unpack_from(data, PNG_HEADER_OFFSET)
+    if chunk != b"IHDR":
+        raise ValueError(chunk)
+    return width, height
+
+
+def _jpeg_size(data):
+    offset = len(JPEG_START)
+    while True:
+        marker, offset = _jpeg_marker(data, offset)
+        if _is_frame_marker(marker):
+            height, width = JPEG_FRAME_SIZE.unpack_from(data, offset + 3)
+            return width, height
+        offset += JPEG_SEGMENT_LENGTH.unpack_from(data, offset)[0]
+
+
+def _jpeg_marker(data, offset):
+    if data[offset] != JPEG_MARKER_PREFIX:
+        raise ValueError(offset)
+    while data[offset] == JPEG_MARKER_PREFIX:
+        offset += 1
+    return data[offset], offset + 1
+
+
+def _is_frame_marker(marker):
+    return marker in JPEG_FRAME_MARKERS and marker not in JPEG_NON_FRAME_MARKERS

@@ -1,7 +1,10 @@
+import struct
+import tempfile
 import unittest
 from datetime import date
+from pathlib import Path
 
-from publish import Post, PostError, parse_post
+from publish import Post, PostError, image_size, parse_post
 
 VALID_POST = (
     "title: Watersheds\n"
@@ -159,6 +162,72 @@ def _image_outcome(data):
         return parse_post(data, "posts/watersheds.txt").image
     except PostError as error:
         return str(error).removeprefix("posts/watersheds.txt: ")
+
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+MALFORMED = "truncated or malformed image header"
+MISMATCHED = "extension does not match the image format"
+REAL_JPEG = Path(__file__).parent.parent / "notes" / "img" / "mob-programming-rpg.jpg"
+
+
+def _png(width, height):
+    ihdr = struct.pack(">II", width, height) + b"\x08\x02\x00\x00\x00"
+    return PNG_SIGNATURE + struct.pack(">I", 13) + b"IHDR" + ihdr + b"\x00" * 4
+
+
+def _jpeg_segment(marker, payload):
+    return bytes([0xFF, marker]) + struct.pack(">H", len(payload) + 2) + payload
+
+
+def _jpeg(width, height, sof_marker=0xC0):
+    sof = b"\x08" + struct.pack(">HH", height, width) + b"\x01\x01\x11\x00"
+    return (
+        b"\xff\xd8"
+        + _jpeg_segment(0xE0, b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00")
+        + b"\xff\xff"
+        + _jpeg_segment(0xC4, b"\x00" * 6)
+        + _jpeg_segment(sof_marker, sof)
+        + b"\xff\xd9"
+    )
+
+
+def _image_files():
+    yield "png", "map.png", _png(3, 2), (3, 2)
+    yield "baseline jpeg", "map.jpg", _jpeg(5, 4), (5, 4)
+    yield "progressive jpeg", "map.JPEG", _jpeg(7, 6, sof_marker=0xC2), (7, 6)
+    yield "truncated png", "short.png", _png(3, 2)[:20], MALFORMED
+    yield "truncated jpeg", "short.jpg", _jpeg(5, 4)[:30], MALFORMED
+    yield "zero-width png", "flat.png", _png(0, 2), MALFORMED
+    yield "not an image", "text.png", b"plain text, no image", MALFORMED
+    yield "png named jpg", "map2.jpg", _png(3, 2), MISMATCHED
+    yield "jpeg named png", "map2.png", _jpeg(5, 4), MISMATCHED
+
+
+def _image_size_cases(folder):
+    for case, file_name, data, expected in _image_files():
+        path = folder / file_name
+        path.write_bytes(data)
+        yield case, path, expected
+    yield "unreadable", folder / "missing.jpg", "unreadable image"
+    yield "real jpeg", REAL_JPEG, (1400, 933)
+
+
+def _image_size_outcome(path):
+    try:
+        return image_size(path)
+    except PostError as error:
+        return str(error).removeprefix(f"{path}: ")
+
+
+class ImageSizeTest(unittest.TestCase):
+    def test_jpeg_and_png_sizes_are_read_and_bad_files_are_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for case, path, expected in _image_size_cases(Path(folder)):
+                with self.subTest(case=case):
+
+                    outcome = _image_size_outcome(path)
+
+                    self.assertEqual(outcome, expected)
 
 
 class ParsePostTest(unittest.TestCase):
