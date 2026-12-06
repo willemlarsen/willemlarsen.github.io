@@ -2,6 +2,8 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
+BLANK_LINES = re.compile(r"\n(?:[ \t]*\n)+")
+
 
 @dataclass(frozen=True)
 class Post:
@@ -14,16 +16,24 @@ class Post:
 
 
 def parse_post(text, name):
-    header, body = text.split("\n\n", 1)
+    header, body = BLANK_LINES.split(_normalized(text), 1)
     fields = dict(_header_field(line) for line in header.splitlines())
     return Post(
-        title=fields["title"],
+        title=_collapsed(fields["title"]),
         date=date.fromisoformat(fields["date"]),
         slug=fields["slug"],
         image=fields["image"],
-        alt=fields["alt"],
-        paragraphs=_blocks(body),
+        alt=_collapsed(fields["alt"]),
+        paragraphs=_paragraphs(body),
     )
+
+
+def _normalized(text):
+    return text.removeprefix("\N{BYTE ORDER MARK}").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _collapsed(value):
+    return " ".join(value.split())
 
 
 def _header_field(line):
@@ -31,5 +41,10 @@ def _header_field(line):
     return key, value.strip()
 
 
-def _blocks(body):
-    return tuple(block.strip() for block in re.split(r"\n\s*\n", body) if block.strip())
+def _paragraphs(body):
+    paragraphs = (_paragraph(block) for block in BLANK_LINES.split(body))
+    return tuple(paragraph for paragraph in paragraphs if paragraph)
+
+
+def _paragraph(block):
+    return "\n".join(line.rstrip() for line in block.splitlines()).strip()
