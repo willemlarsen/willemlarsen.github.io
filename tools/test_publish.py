@@ -5,7 +5,7 @@ import shutil
 import struct
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -782,6 +782,60 @@ def _relative_tree(root):
     return {path.relative_to(root): data for path, data in _tree(root).items()}
 
 
+NOT_READABLE = "not readable (permission denied)"
+NOT_WRITABLE = "not writable (permission denied)"
+
+
+def _posts_removed(root):
+    shutil.rmtree(root / "posts")
+    return []
+
+
+def _img_as_file(root):
+    shutil.rmtree(root / "notes" / "img")
+    (root / "notes" / "img").write_bytes(b"not a folder")
+    return []
+
+
+def _index_as_folder(root):
+    (root / "notes" / "index.html").unlink()
+    (root / "notes" / "index.html").mkdir()
+    return []
+
+
+def _img_unreadable(root):
+    return [(root / "notes" / "img", 0o000)]
+
+
+def _index_read_only(root):
+    return [(root / "notes" / "index.html", 0o444)]
+
+
+def _post_unreadable(root):
+    return [(root / "posts" / "river-test.txt", 0o000)]
+
+
+def _input_diagnostic_cases():
+    yield "posts missing", _posts_removed, "posts/: missing\n"
+    yield "notes/img a file", _img_as_file, "notes/img/: not a directory\n"
+    yield "index a directory", _index_as_folder, "notes/index.html: not a file\n"
+    yield "notes/img chmod 000", _img_unreadable, f"notes/img/: {NOT_READABLE}\n"
+    yield "index read-only", _index_read_only, f"notes/index.html: {NOT_WRITABLE}\n"
+    yield "post chmod 000", _post_unreadable, f"posts/river-test.txt: {NOT_READABLE}\n"
+
+
+@contextmanager
+def _permissions(changes):
+    originals = [(path, path.stat().st_mode) for path, _ in changes]
+    for path, mode in changes:
+        path.chmod(mode)
+    try:
+        yield
+    finally:
+        for path, mode in originals:
+            path.chmod(mode)
+
+
 def _uninterrupted_tree(posts):
     with tempfile.TemporaryDirectory() as folder:
         root = _blog_copy(folder, posts)
@@ -905,6 +959,22 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(err, "")
                 self.assertEqual(code, 0)
                 self.assertEqual(_relative_tree(root), expected)
+
+    def test_a_missing_wrong_kind_unreadable_or_unwritable_input_is_reported_with_exit_1_no_lock_and_nothing_changed(self):
+        for case, setup, expected in _input_diagnostic_cases():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                root = _blog_copy(folder, {"river-test.txt": GOOD_POST})
+                changes = setup(root)
+                before = _tree(root)
+
+                with _permissions(changes):
+                    code, out, err = _run_main(root)
+
+                self.assertEqual(err, expected)
+                self.assertEqual(out, "")
+                self.assertEqual(code, 1)
+                self.assertEqual(_tree(root), before)
+                self.assertFalse(_lock(root).exists())
 
 
 if __name__ == "__main__":

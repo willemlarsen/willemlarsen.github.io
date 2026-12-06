@@ -73,6 +73,15 @@ GENERATED_ITEM = re.compile(r'<li data-generated="publishing-desk" data-slug="([
 GENERATED_RANK = 0
 HAND_BUILT_RANK = 1
 GENERATOR_MARKER = b'<meta name="generator" content="publishing-desk">'
+INPUT_PATHS = (
+    ("posts/", Path.is_dir, "not a directory"),
+    ("notes/", Path.is_dir, "not a directory"),
+    ("notes/img/", Path.is_dir, "not a directory"),
+    (INDEX_NAME, Path.is_file, "not a file"),
+)
+WRITABLE_INPUTS = ("notes/", INDEX_NAME)
+NOT_READABLE = "not readable (permission denied)"
+NOT_WRITABLE = "not writable (permission denied)"
 
 
 class PostError(Exception):
@@ -403,7 +412,59 @@ def _is_frame_marker(marker):
 
 
 def main(root=None):
-    return _locked(Path(root or "."), _report_plan)
+    root = Path(root or ".")
+    errors = _input_errors(root)
+    return _report_errors(errors) if errors else _locked(root, _report_plan)
+
+
+def _report_errors(errors):
+    for error in sorted(errors):
+        print(error, file=sys.stderr)
+    return 1
+
+
+def _input_errors(root):
+    problems = _path_problems(root)
+    if "posts/" not in problems:
+        problems.update(_unreadable_posts(root))
+    return [f"{name}: {problem}" for name, problem in problems.items()]
+
+
+def _path_problems(root):
+    problems = {}
+    for name, is_kind, wrong_kind in INPUT_PATHS:
+        if not any(name.startswith(parent) for parent in problems):
+            problems.update(_path_problem(root / name, name, is_kind, wrong_kind))
+    return problems
+
+
+def _path_problem(path, name, is_kind, wrong_kind):
+    problem = _kind_problem(path, is_kind, wrong_kind) or _access_problem(
+        path, name in WRITABLE_INPUTS
+    )
+    return {name: problem} if problem else {}
+
+
+def _kind_problem(path, is_kind, wrong_kind):
+    if not path.exists():
+        return "missing"
+    return None if is_kind(path) else wrong_kind
+
+
+def _access_problem(path, writable):
+    if not os.access(path, os.R_OK):
+        return NOT_READABLE
+    if writable and not os.access(path, os.W_OK):
+        return NOT_WRITABLE
+    return None
+
+
+def _unreadable_posts(root):
+    return {
+        f"posts/{path.name}": NOT_READABLE
+        for path in (root / "posts").glob("*.txt")
+        if not os.access(path, os.R_OK)
+    }
 
 
 def _locked(root, run):
@@ -421,9 +482,7 @@ def _locked(root, run):
 
 def _report_plan(root):
     errors = _plan_errors(root)
-    for error in sorted(errors):
-        print(error, file=sys.stderr)
-    return 1 if errors else _write_changed(root, _planned_files(root))
+    return _report_errors(errors) if errors else _write_changed(root, _planned_files(root))
 
 
 def _planned_files(root):
