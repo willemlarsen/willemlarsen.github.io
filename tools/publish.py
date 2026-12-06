@@ -54,6 +54,16 @@ NOTE_PAGE = """<!doctype html>
 </body>
 </html>
 """
+INDEX_REGION_START = '  <ul class="notes">\n'
+INDEX_REGION_END = "  </ul>\n"
+INDEX_ENTRY = (
+    '    <li data-generated="publishing-desk" data-slug="{slug}">'
+    '<img src="img/{image}" alt="" loading="lazy"><div>'
+    '<a href="{slug}.html"><strong>{title}</strong></a>'
+    "<span>{date} · {summary}</span></div></li>\n"
+)
+LISTED_DATE = re.compile(r"<span>([A-Z][a-z]+) ([0-9]{1,2}), ([0-9]{4}) ·")
+SUMMARY_LIMIT = 140
 
 
 class PostError(Exception):
@@ -225,6 +235,47 @@ def _with_breaks(paragraph):
 
 def _paragraph_lines(paragraphs):
     return "\n".join(f"  <p>{_with_breaks(paragraph)}</p>" for paragraph in paragraphs)
+
+
+def upsert_index(index_html, post):
+    lines = index_html.splitlines(keepends=True)
+    lines.insert(_insertion_point(lines, post.date), _index_entry(post))
+    return "".join(lines)
+
+
+def _index_entry(post):
+    return INDEX_ENTRY.format(
+        slug=escape(post.slug),
+        image=escape(post.image),
+        title=escape(post.title),
+        date=_long_date(post.date),
+        summary=escape(_summary(post.paragraphs[0])),
+    )
+
+
+def _summary(paragraph):
+    text = _one_line(paragraph)
+    if len(text) <= SUMMARY_LIMIT:
+        return text
+    cut = text[: SUMMARY_LIMIT + 1].rsplit(" ", 1)[0]
+    return cut[:SUMMARY_LIMIT].rstrip() + "…"
+
+
+def _insertion_point(lines, day):
+    start = lines.index(INDEX_REGION_START) + 1
+    return next(
+        at for at, line in enumerate(lines[start:], start)
+        if line == INDEX_REGION_END or _listed_on_or_before(line, day)
+    )
+
+
+def _listed_on_or_before(line, day):
+    return line.lstrip().startswith("<li") and _listed_date(line) <= day
+
+
+def _listed_date(line):
+    month, day, year = LISTED_DATE.search(line).groups()
+    return date(int(year), MONTH_NAMES.index(month) + 1, int(day))
 
 
 def image_size(path):

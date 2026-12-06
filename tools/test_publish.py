@@ -4,7 +4,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-from publish import Post, PostError, image_size, parse_post, render_note
+from publish import Post, PostError, image_size, parse_post, render_note, upsert_index
 
 VALID_POST = (
     "title: Watersheds\n"
@@ -276,6 +276,100 @@ class RenderNoteTest(unittest.TestCase):
         for fragment in _markup_fragments():
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, page)
+
+
+REAL_INDEX = Path(__file__).parent.parent / "notes" / "index.html"
+SHORT_PARAGRAPH = "Short note,\nsecond line."
+LONG_PARAGRAPH = "Rivers & roads carve the valley floor, " * 5
+
+
+def _hand_built(slug, long_date, summary):
+    return (
+        f'    <li><img src="img/{slug}.jpg" alt="" loading="lazy"><div>'
+        f'<a href="{slug}.html"><strong>{slug}</strong></a>'
+        f"<span>{long_date} · {summary}</span></div></li>\n"
+    )
+
+
+SMALL_INDEX = (
+    "<main>\n"
+    '  <ul class="notes">\n'
+    + _hand_built("newest", "November 30, 2026", "Newest note.")
+    + _hand_built("wrapped", "November 5, 2026", "Wrapped note\n  continues here.")
+    + _hand_built("oldest", "November 2, 2026", "Oldest note.")
+    + "  </ul>\n"
+    "</main>\n"
+)
+
+
+def _index_post(day, paragraph=SHORT_PARAGRAPH):
+    return Post(
+        title="Rivers & Roads",
+        date=day,
+        slug="rivers",
+        image="rivers.jpg",
+        alt="A river beside a road",
+        paragraphs=(paragraph, "Second paragraph."),
+    )
+
+
+def _entry(long_date, summary):
+    return (
+        '    <li data-generated="publishing-desk" data-slug="rivers">'
+        '<img src="img/rivers.jpg" alt="" loading="lazy"><div>'
+        '<a href="rivers.html"><strong>Rivers &amp; Roads</strong></a>'
+        f"<span>{long_date} · {summary}</span></div></li>\n"
+    )
+
+
+def _inserted(index_html, at, entry):
+    lines = index_html.splitlines(keepends=True)
+    return "".join(lines[:at] + [entry] + lines[at:])
+
+
+def _line_of(index_html, text):
+    return next(
+        at for at, line in enumerate(index_html.splitlines()) if text in line
+    )
+
+
+def _placement_cases():
+    yield "newest goes first", SMALL_INDEX, date(2026, 12, 5), "December 5, 2026", 2
+    yield "between two notes", SMALL_INDEX, date(2026, 11, 20), "November 20, 2026", 3
+    yield "after a wrapped note", SMALL_INDEX, date(2026, 11, 4), "November 4, 2026", 5
+    yield "equal date goes above", SMALL_INDEX, date(2026, 11, 2), "November 2, 2026", 5
+    yield "oldest goes at the end", SMALL_INDEX, date(2026, 10, 1), "October 1, 2026", 6
+    real = REAL_INDEX.read_text(encoding="utf-8")
+    yield (
+        "real index",
+        real,
+        date(2026, 11, 21),
+        "November 21, 2026",
+        _line_of(real, "<span>November 20, 2026 ·"),
+    )
+
+
+def _insertion_cases():
+    for case, index_html, day, long_date, at in _placement_cases():
+        entry = _entry(long_date, "Short note, second line.")
+        yield case, index_html, _index_post(day), _inserted(index_html, at, entry)
+    cut = "Rivers &amp; roads carve the valley floor, " * 3 + "Rivers &amp; roads carve…"
+    yield (
+        "long summary cut at a word boundary",
+        SMALL_INDEX,
+        _index_post(date(2026, 12, 5), LONG_PARAGRAPH),
+        _inserted(SMALL_INDEX, 2, _entry("December 5, 2026", cut)),
+    )
+
+
+class UpsertIndexTest(unittest.TestCase):
+    def test_new_entry_is_inserted_by_date_with_a_cut_summary_and_every_other_line_unchanged(self):
+        for case, index_html, post, expected in _insertion_cases():
+            with self.subTest(case=case):
+
+                index = upsert_index(index_html, post)
+
+                self.assertEqual(index, expected)
 
 
 class ParsePostTest(unittest.TestCase):
