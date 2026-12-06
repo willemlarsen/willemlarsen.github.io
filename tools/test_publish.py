@@ -8,7 +8,7 @@ VALID_POST = (
     "date: 2026-11-30\n"
     "slug: watersheds\n"
     "image: watersheds.jpg\n"
-    "alt: A river delta seen from above\n"
+    "alt: Map: a river delta seen from above\n"
     "\n"
     "First paragraph,\n"
     "with a second line.\n"
@@ -58,11 +58,33 @@ def _bad_header_cases():
     )
 
 
+def _bad_date_body_or_encoding_cases():
+    date_line = _header_line("date")
+    header, _ = VALID_POST.split("\n\n", 1)
+    yield (
+        "date not YYYY-MM-DD",
+        VALID_POST.replace(date_line, "date: 20261130\n").encode(),
+        "invalid date '20261130'",
+    )
+    yield (
+        "impossible date",
+        VALID_POST.replace(date_line, "date: 2026-02-30\n").encode(),
+        "invalid date '2026-02-30'",
+    )
+    yield "blank body", f"{header}\n\n  \n\t\n".encode(), "empty body"
+    yield "no blank line after header", f"{header}\n".encode(), "empty body"
+    yield (
+        "invalid UTF-8",
+        VALID_POST.encode().replace(b"Second", b"Sec\xffond"),
+        "not valid UTF-8",
+    )
+
+
 class ParsePostTest(unittest.TestCase):
     def test_valid_post_becomes_post(self):
-        text = VALID_POST
+        data = VALID_POST.encode()
 
-        post = parse_post(text, "watersheds.txt")
+        post = parse_post(data, "watersheds.txt")
 
         self.assertEqual(
             post,
@@ -71,7 +93,7 @@ class ParsePostTest(unittest.TestCase):
                 date=date(2026, 11, 30),
                 slug="watersheds",
                 image="watersheds.jpg",
-                alt="A river delta seen from above",
+                alt="Map: a river delta seen from above",
                 paragraphs=(
                     "First paragraph,\nwith a second line.",
                     "Second paragraph.",
@@ -81,7 +103,7 @@ class ParsePostTest(unittest.TestCase):
         )
 
     def test_bom_crlf_and_whitespace_are_normalized(self):
-        text = (
+        data = (
             "\N{BYTE ORDER MARK}title: Watersheds   and\tWastelands\r\n"
             "date: 2026-11-30\r\n"
             "slug: watersheds\r\n"
@@ -92,9 +114,9 @@ class ParsePostTest(unittest.TestCase):
             "with a second line.\r\n"
             "  \r"
             "Second paragraph.\r\n"
-        )
+        ).encode()
 
-        post = parse_post(text, "watersheds.txt")
+        post = parse_post(data, "watersheds.txt")
 
         self.assertEqual(
             post,
@@ -116,7 +138,7 @@ class ParsePostTest(unittest.TestCase):
             with self.subTest(field=field, problem=problem):
 
                 with self.assertRaises(PostError) as raised:
-                    parse_post(text, "posts/watersheds.txt")
+                    parse_post(text.encode(), "posts/watersheds.txt")
 
                 self.assertEqual(
                     str(raised.exception),
@@ -128,7 +150,19 @@ class ParsePostTest(unittest.TestCase):
             with self.subTest(case=case):
 
                 with self.assertRaises(PostError) as raised:
-                    parse_post(text, "posts/watersheds.txt")
+                    parse_post(text.encode(), "posts/watersheds.txt")
+
+                self.assertEqual(
+                    str(raised.exception),
+                    f"posts/watersheds.txt: {problem}",
+                )
+
+    def test_bad_date_empty_body_or_invalid_utf8_is_refused(self):
+        for case, data, problem in _bad_date_body_or_encoding_cases():
+            with self.subTest(case=case):
+
+                with self.assertRaises(PostError) as raised:
+                    parse_post(data, "posts/watersheds.txt")
 
                 self.assertEqual(
                     str(raised.exception),

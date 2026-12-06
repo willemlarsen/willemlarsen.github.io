@@ -4,6 +4,7 @@ from datetime import date
 
 BLANK_LINES = re.compile(r"\n(?:[ \t]*\n)+")
 HEADER_LINE = re.compile(r"([a-z]+):[ \t]*(.*)")
+ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 REQUIRED_FIELDS = ("title", "date", "image", "alt")
 KNOWN_KEYS = (*REQUIRED_FIELDS, "slug")
 
@@ -22,18 +23,46 @@ class Post:
     paragraphs: tuple
 
 
-def parse_post(text, name):
-    header, body = BLANK_LINES.split(_normalized(text), 1)
+def parse_post(data, name):
+    header, body = _sections(_normalized(_decoded(data, name)))
     fields = _header_fields(header, name)
     _require_fields(fields, name)
     return Post(
         title=_collapsed(fields["title"]),
-        date=date.fromisoformat(fields["date"]),
+        date=_post_date(fields["date"], name),
         slug=fields["slug"],
         image=fields["image"],
         alt=_collapsed(fields["alt"]),
-        paragraphs=_paragraphs(body),
+        paragraphs=_body_paragraphs(body, name),
     )
+
+
+def _decoded(data, name):
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise PostError(f"{name}: not valid UTF-8") from None
+
+
+def _sections(text):
+    header, *rest = BLANK_LINES.split(text, 1)
+    return header, "".join(rest)
+
+
+def _post_date(value, name):
+    try:
+        if ISO_DATE.fullmatch(value):
+            return date.fromisoformat(value)
+    except ValueError:
+        pass
+    raise PostError(f"{name}: invalid date '{value}'")
+
+
+def _body_paragraphs(body, name):
+    paragraphs = _paragraphs(body)
+    if not paragraphs:
+        raise PostError(f"{name}: empty body")
+    return paragraphs
 
 
 def _require_fields(fields, name):
