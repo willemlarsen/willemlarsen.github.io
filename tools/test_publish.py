@@ -1,4 +1,6 @@
+import errno
 import io
+import os
 import shutil
 import struct
 import tempfile
@@ -7,6 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 from publish import Post, PostError, image_size, main, parse_post, render_note, upsert_index
 
@@ -750,6 +753,42 @@ def _without(tree, *paths):
     return {path: data for path, data in tree.items() if path not in paths}
 
 
+FAILING_WRITE = 2
+FIRST_PAGE = "notes/river-east.html"
+SECOND_PAGE = "notes/river-west.html"
+TWO_POSTS = {
+    "a-west.txt": GOOD_POST.replace("slug: river-test", "slug: river-west"),
+    "b-east.txt": GOOD_POST.replace("slug: river-test", "slug: river-east"),
+}
+WRITE_FAILED_STDERR = (
+    f"{SECOND_PAGE}: write failed: No space left on device\n"
+    "run again after fixing the cause; no files were removed\n"
+)
+
+
+def _failing_second_replace():
+    real_replace, calls = os.replace, []
+
+    def replace(source, target):
+        calls.append(target)
+        if len(calls) == FAILING_WRITE:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_replace(source, target)
+
+    return replace
+
+
+def _relative_tree(root):
+    return {path.relative_to(root): data for path, data in _tree(root).items()}
+
+
+def _uninterrupted_tree(posts):
+    with tempfile.TemporaryDirectory() as folder:
+        root = _blog_copy(folder, posts)
+        _run_main(root)
+        return _relative_tree(root)
+
+
 class MainTest(unittest.TestCase):
     def test_one_bad_post_means_nothing_is_written_and_every_error_is_printed_sorted_with_exit_1(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -839,6 +878,33 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(err, "")
                 self.assertEqual(code, 0)
                 self.assertEqual(_tree(root), after)
+
+    def test_a_failed_second_write_leaves_a_partial_commit_exits_2_and_a_clean_rerun_completes_it(self):
+        expected = _uninterrupted_tree(TWO_POSTS)
+        with tempfile.TemporaryDirectory() as folder:
+            root = _blog_copy(folder, TWO_POSTS)
+            first_page = root / FIRST_PAGE
+            before = _tree(root)
+
+            with self.subTest(run="failed"):
+                with mock.patch("publish.os.replace", side_effect=_failing_second_replace()):
+                    code, out, err = _run_main(root)
+
+                after = _tree(root)
+                self.assertEqual(out, f"wrote {FIRST_PAGE}\n")
+                self.assertEqual(err, WRITE_FAILED_STDERR)
+                self.assertEqual(code, 2)
+                self.assertEqual(after[first_page], expected[Path(FIRST_PAGE)])
+                self.assertFalse((root / SECOND_PAGE).exists())
+                self.assertEqual(_without(after, first_page), before)
+                self.assertFalse(_lock(root).exists())
+            with self.subTest(run="rerun"):
+                code, out, err = _run_main(root)
+
+                self.assertEqual(out, f"wrote {SECOND_PAGE}\nwrote {INDEX_PAGE}\n")
+                self.assertEqual(err, "")
+                self.assertEqual(code, 0)
+                self.assertEqual(_relative_tree(root), expected)
 
 
 if __name__ == "__main__":

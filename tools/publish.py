@@ -441,7 +441,10 @@ def _planned_files(root):
 def _write_changed(root, files):
     changed = _changed_paths(root, files)
     for path in changed:
-        _replace(root / path, files[path])
+        try:
+            _replace(root / path, files[path])
+        except OSError as error:
+            return _write_failed(path, error)
         print(f"wrote {path}")
     if not changed:
         print("no changes")
@@ -456,10 +459,17 @@ def _differs(target, data):
     return not target.is_file() or target.read_bytes() != data
 
 
+def _write_failed(path, error):
+    print(f"{path}: write failed: {error.strerror}", file=sys.stderr)
+    print("run again after fixing the cause; no files were removed", file=sys.stderr)
+    return 2
+
+
 def _replace(target, data):
-    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete_on_close=False) as temp:
         temp.write(data)
-    os.replace(temp.name, target)
+        temp.close()
+        os.replace(temp.name, target)
 
 
 def _plan_errors(root):
