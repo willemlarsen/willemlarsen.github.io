@@ -1114,6 +1114,20 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(code, expected_code)
                 self.assertEqual(_without(_relative_tree(root), *written), before)
 
+    def test_a_run_that_raises_unexpectedly_still_removes_the_lock_and_changes_nothing_else(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = _blog_copy(folder, {"river-test.txt": GOOD_POST})
+            before = _tree(root)
+
+            with (
+                mock.patch("publish._plan", side_effect=RuntimeError("boom")),
+                self.assertRaises(RuntimeError),
+            ):
+                _run_main(root)
+
+            self.assertFalse(_lock(root).exists())
+            self.assertEqual(_tree(root), before)
+
 
 if __name__ == "__main__":
     unittest.main()
