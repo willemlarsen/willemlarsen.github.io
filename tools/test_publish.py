@@ -644,6 +644,41 @@ def _refused_plan_cases():
     )
 
 
+ORPHAN_PAGE_ERROR = (
+    "notes/old-slug.html: orphaned generated page:"
+    " restore its post's slug or delete the page\n"
+)
+ORPHAN_ENTRY_ERROR = (
+    "notes/index.html: orphaned index entry for slug 'old-entry':"
+    " restore its post's slug or delete the entry\n"
+)
+
+
+def _orphan_page(root):
+    (root / "notes" / "old-slug.html").write_text(
+        f"<head>\n{MARKER_LINE}</head>\n", encoding="utf-8"
+    )
+
+
+def _orphan_entry(root):
+    index = root / "notes" / "index.html"
+    entry = _entry("December 1, 2026", "Gone.", slug="old-entry")
+    notes_list = '  <ul class="notes">\n'
+    text = index.read_text(encoding="utf-8")
+    index.write_text(text.replace(notes_list, notes_list + entry), encoding="utf-8")
+
+
+def _orphan_page_and_entry(root):
+    _orphan_page(root)
+    _orphan_entry(root)
+
+
+def _orphan_cases():
+    yield "orphan page", _orphan_page, ORPHAN_PAGE_ERROR
+    yield "orphan index entry", _orphan_entry, ORPHAN_ENTRY_ERROR
+    yield "both", _orphan_page_and_entry, ORPHAN_ENTRY_ERROR + ORPHAN_PAGE_ERROR
+
+
 def _blog_copy(folder, posts):
     root = Path(folder)
     shutil.copytree(REAL_NOTES, root / "notes")
@@ -681,6 +716,20 @@ class MainTest(unittest.TestCase):
         for case, posts, setup, expected in _refused_plan_cases():
             with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
                 root = _blog_copy(folder, posts)
+                setup(root)
+                before = _tree(root)
+
+                code, out, err = _run_main(root)
+
+                self.assertEqual(err, expected)
+                self.assertEqual(out, "")
+                self.assertEqual(code, 1)
+                self.assertEqual(_tree(root), before)
+
+    def test_orphaned_generated_pages_and_index_entries_are_reported_with_exit_1_and_nothing_deleted(self):
+        for case, setup, expected in _orphan_cases():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                root = _blog_copy(folder, {"river-test.txt": GOOD_POST})
                 setup(root)
                 before = _tree(root)
 

@@ -411,7 +411,34 @@ def _plan_errors(root):
     errors += _duplicate_slug_errors(posts)
     for name, post in posts:
         errors += _page_errors(root, name, post) + _image_errors(root, name, post)
-    return errors
+    return errors + _orphan_errors(root, {post.slug for _, post in posts})
+
+
+def _orphan_errors(root, slugs):
+    return _orphan_page_errors(root, slugs) + _orphan_entry_errors(root, slugs)
+
+
+def _orphan_page_errors(root, slugs):
+    return [
+        f"notes/{page.name}: orphaned generated page: restore its post's slug or delete the page"
+        for page in sorted((root / "notes").glob("*.html"))
+        if page.stem not in slugs and GENERATOR_MARKER in page.read_bytes().splitlines()
+    ]
+
+
+def _orphan_entry_errors(root, slugs):
+    return [
+        f"{INDEX_NAME}: orphaned index entry for slug '{slug}':"
+        " restore its post's slug or delete the entry"
+        for slug in _generated_slugs(root / INDEX_NAME)
+        if slug not in slugs
+    ]
+
+
+def _generated_slugs(index):
+    lines = index.read_text(encoding="utf-8").splitlines()
+    entries = (GENERATED_ITEM.match(line.lstrip()) for line in lines)
+    return [entry.group(1) for entry in entries if entry]
 
 
 def _parsed_posts(root):
