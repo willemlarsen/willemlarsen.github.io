@@ -33,6 +33,31 @@ def _required_field_cases():
         yield field, "empty", VALID_POST.replace(line, f"{field}:   \n")
 
 
+def _bad_header_cases():
+    title = _header_line("title")
+    date_line = _header_line("date")
+    yield (
+        "unknown key",
+        VALID_POST.replace(title, "titel: Watersheds\n"),
+        "unknown header key 'titel'",
+    )
+    yield (
+        "duplicate key",
+        VALID_POST.replace(date_line, date_line + "date: 2026-12-01\n"),
+        "duplicate header key 'date'",
+    )
+    yield (
+        "no colon",
+        VALID_POST.replace(title, title + "just some words\n"),
+        "malformed header line 'just some words'",
+    )
+    yield (
+        "upper-case key",
+        VALID_POST.replace(title, "Title: Watersheds\n"),
+        "malformed header line 'Title: Watersheds'",
+    )
+
+
 class ParsePostTest(unittest.TestCase):
     def test_valid_post_becomes_post(self):
         text = VALID_POST
@@ -96,6 +121,18 @@ class ParsePostTest(unittest.TestCase):
                 self.assertEqual(
                     str(raised.exception),
                     f"posts/watersheds.txt: {problem} {field}",
+                )
+
+    def test_unknown_duplicate_or_malformed_header_line_is_refused(self):
+        for case, text, problem in _bad_header_cases():
+            with self.subTest(case=case):
+
+                with self.assertRaises(PostError) as raised:
+                    parse_post(text, "posts/watersheds.txt")
+
+                self.assertEqual(
+                    str(raised.exception),
+                    f"posts/watersheds.txt: {problem}",
                 )
 
 

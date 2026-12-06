@@ -3,7 +3,9 @@ from dataclasses import dataclass
 from datetime import date
 
 BLANK_LINES = re.compile(r"\n(?:[ \t]*\n)+")
+HEADER_LINE = re.compile(r"([a-z]+):[ \t]*(.*)")
 REQUIRED_FIELDS = ("title", "date", "image", "alt")
+KNOWN_KEYS = (*REQUIRED_FIELDS, "slug")
 
 
 class PostError(Exception):
@@ -22,7 +24,7 @@ class Post:
 
 def parse_post(text, name):
     header, body = BLANK_LINES.split(_normalized(text), 1)
-    fields = dict(_header_field(line) for line in header.splitlines())
+    fields = _header_fields(header, name)
     _require_fields(fields, name)
     return Post(
         title=_collapsed(fields["title"]),
@@ -55,8 +57,23 @@ def _collapsed(value):
     return " ".join(value.split())
 
 
-def _header_field(line):
-    key, value = line.split(":", 1)
+def _header_fields(header, name):
+    fields = {}
+    for line in header.splitlines():
+        key, value = _header_field(line, name)
+        if key in fields:
+            raise PostError(f"{name}: duplicate header key '{key}'")
+        fields[key] = value
+    return fields
+
+
+def _header_field(line, name):
+    match = HEADER_LINE.fullmatch(line)
+    if not match:
+        raise PostError(f"{name}: malformed header line '{line}'")
+    key, value = match.groups()
+    if key not in KNOWN_KEYS:
+        raise PostError(f"{name}: unknown header key '{key}'")
     return key, value.strip()
 
 
