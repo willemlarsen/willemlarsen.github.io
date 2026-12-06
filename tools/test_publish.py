@@ -894,6 +894,31 @@ def _river_changed_cases():
     )
 
 
+QUOTING_SLUG = "quoting-note"
+QUOTING_PAGE = f"notes/{QUOTING_SLUG}.html"
+QUOTING_LINE = f"<p>We tag pages with {MARKER_LINE.rstrip()} in the head.</p>\n"
+
+
+def _quoting_page(root):
+    (root / QUOTING_PAGE).write_text(f"<head>\n</head>\n{QUOTING_LINE}", encoding="utf-8")
+
+
+def _quoting_cases():
+    yield "post with that slug", {
+        "quoting.txt": GOOD_POST.replace("slug: river-test", f"slug: {QUOTING_SLUG}")
+    }, 1, (), (
+        f"posts/quoting.txt: slug '{QUOTING_SLUG}' collides with hand-built note {QUOTING_PAGE}\n"
+    )
+    yield "no post with that slug", {"river-test.txt": GOOD_POST}, 0, (
+        Path("notes/river-test.html"),
+        Path(INDEX_PAGE),
+    ), ""
+
+
+def _wrote_lines(written):
+    return "".join(f"wrote {path}\n" for path in written)
+
+
 def _uninterrupted_tree(posts):
     with tempfile.TemporaryDirectory() as folder:
         root = _blog_copy(folder, posts)
@@ -1074,6 +1099,20 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(out, "")
                 self.assertEqual(code, 1)
                 self.assertEqual(_tree(root), before)
+
+    def test_a_page_that_only_quotes_the_marker_inside_a_longer_line_is_hand_built_not_generated(self):
+        for case, posts, expected_code, written, expected_err in _quoting_cases():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                root = _blog_copy(folder, posts)
+                _quoting_page(root)
+                before = _without(_relative_tree(root), *written)
+
+                code, out, err = _run_main(root)
+
+                self.assertEqual(err, expected_err)
+                self.assertEqual(out, _wrote_lines(written))
+                self.assertEqual(code, expected_code)
+                self.assertEqual(_without(_relative_tree(root), *written), before)
 
 
 if __name__ == "__main__":

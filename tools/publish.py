@@ -577,8 +577,12 @@ def _orphan_page_errors(root, slugs):
     return [
         f"notes/{page.name}: orphaned generated page: restore its post's slug or delete the page"
         for page in sorted((root / "notes").glob("*.html"))
-        if page.stem not in slugs and GENERATOR_MARKER in page.read_bytes().splitlines()
+        if page.stem not in slugs and _marker_lines(page)
     ]
+
+
+def _marker_lines(page):
+    return page.read_bytes().splitlines().count(GENERATOR_MARKER)
 
 
 def _orphan_entry_errors(index, slugs):
@@ -619,7 +623,7 @@ def _page_errors(root, name, post):
     page = f"notes/{post.slug}.html"
     if not (root / page).exists():
         return []
-    markers = (root / page).read_bytes().splitlines().count(GENERATOR_MARKER)
+    markers = _marker_lines(root / page)
     if markers == 0:
         return [f"{name}: slug '{post.slug}' collides with hand-built note {page}"]
     if markers > 1:
