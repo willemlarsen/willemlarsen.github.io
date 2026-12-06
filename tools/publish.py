@@ -7,6 +7,7 @@ HEADER_LINE = re.compile(r"([a-z]+):[ \t]*(.*)")
 ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
 NOT_SLUG_CHARACTERS = re.compile(r"[^a-z0-9]+")
+IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.(jpg|jpeg|png)", re.IGNORECASE)
 DEFAULT_SLUG_LIMIT = 60
 REQUIRED_FIELDS = ("title", "date", "image", "alt")
 KNOWN_KEYS = (*REQUIRED_FIELDS, "slug")
@@ -34,7 +35,7 @@ def parse_post(data, name):
         title=_collapsed(fields["title"]),
         date=_post_date(fields["date"], name),
         slug=_post_slug(fields, name),
-        image=fields["image"],
+        image=_post_image(fields["image"], name),
         alt=_collapsed(fields["alt"]),
         paragraphs=_body_paragraphs(body, name),
     )
@@ -59,6 +60,14 @@ def _post_slug(fields, name):
     if not SLUG.fullmatch(slug):
         raise PostError(f"{name}: invalid slug '{slug}'")
     return slug
+
+
+def _post_image(image, name):
+    if not IMAGE_NAME.fullmatch(image):
+        raise PostError(
+            f"{name}: invalid image '{image}': the image must be a file in notes/img"
+        )
+    return image
 
 
 def _default_slug(title, name):

@@ -130,7 +130,46 @@ def _slug_outcome(data):
         return str(error).removeprefix("posts/watersheds.txt: ")
 
 
+def _with_image(image):
+    return VALID_POST.replace(_header_line("image"), f"image: {image}\n")
+
+
+def _image_cases():
+    for valid in ("watersheds.jpg", "River_Delta-2.JPEG", "map.v2.png"):
+        yield valid, valid
+    for invalid in (
+        "img/watersheds.jpg",
+        "img\\watersheds.jpg",
+        "../watersheds.jpg",
+        "..jpg",
+        "/etc/passwd.jpg",
+        "watersheds.gif",
+        "watersheds.jpg.txt",
+        "watersheds",
+        ".jpg",
+        "-watersheds.png",
+    ):
+        yield invalid, (
+            f"invalid image '{invalid}': the image must be a file in notes/img"
+        )
+
+
+def _image_outcome(data):
+    try:
+        return parse_post(data, "posts/watersheds.txt").image
+    except PostError as error:
+        return str(error).removeprefix("posts/watersheds.txt: ")
+
+
 class ParsePostTest(unittest.TestCase):
+    def test_image_name_must_be_a_plain_jpeg_or_png_file_name(self):
+        for image, expected in _image_cases():
+            with self.subTest(image=image):
+
+                outcome = _image_outcome(_with_image(image).encode())
+
+                self.assertEqual(outcome, expected)
+
     def test_slug_defaults_from_title_and_must_be_valid_and_non_empty(self):
         for case, text, expected in _slug_cases():
             with self.subTest(case=case):
