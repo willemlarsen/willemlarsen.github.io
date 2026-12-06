@@ -862,6 +862,29 @@ def _index_error_cases():
     yield "not UTF-8", _index_not_utf8, "notes/index.html: not valid UTF-8\n"
 
 
+RIVER_POST = GOOD_POST.replace("slug: river-test", "slug: river")
+RIVER_ORPHANS = (
+    "notes/index.html: orphaned index entry for slug 'river':"
+    " restore its post's slug or delete the entry\n"
+    "notes/river.html: orphaned generated page: restore its post's slug or delete the page\n"
+)
+
+
+def _published_river(folder):
+    root = _blog_copy(folder, {"river.txt": RIVER_POST})
+    _run_main(root)
+    return root
+
+
+def _river_changed_cases():
+    yield "post fails to parse", RIVER_POST.replace("title:", "titel:"), (
+        "posts/river.txt: unknown header key 'titel'\n"
+    )
+    yield "every post parses", RIVER_POST.replace("slug: river", "slug: river-renamed"), (
+        RIVER_ORPHANS
+    )
+
+
 def _uninterrupted_tree(posts):
     with tempfile.TemporaryDirectory() as folder:
         root = _blog_copy(folder, posts)
@@ -1016,6 +1039,20 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertEqual(_tree(root), before)
                 self.assertFalse(_lock(root).exists())
+
+    def test_a_generated_page_whose_post_fails_to_parse_is_not_reported_orphaned_but_is_once_every_post_parses(self):
+        for case, post_text, expected in _river_changed_cases():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                root = _published_river(folder)
+                (root / "posts" / "river.txt").write_text(post_text, encoding="utf-8")
+                before = _tree(root)
+
+                code, out, err = _run_main(root)
+
+                self.assertEqual(err, expected)
+                self.assertEqual(out, "")
+                self.assertEqual(code, 1)
+                self.assertEqual(_tree(root), before)
 
 
 if __name__ == "__main__":

@@ -486,13 +486,14 @@ def _report_plan(root):
 
 
 def _plan(root):
-    posts, errors = _parsed_posts(root)
-    errors += _post_errors(root, posts)
+    posts, parse_errors = _parsed_posts(root)
+    errors = parse_errors + _post_errors(root, posts)
     try:
         index = _new_index(root, posts)
     except PostError as error:
         return [*errors, str(error)], {}
-    errors += _orphan_entry_errors(index, _slugs(posts))
+    if not parse_errors:
+        errors += _orphan_errors(root, index, _slugs(posts))
     return errors, {} if errors else _planned_files(root, posts, index)
 
 
@@ -558,7 +559,11 @@ def _post_errors(root, posts):
     errors = _duplicate_slug_errors(posts)
     for name, post in posts:
         errors += _page_errors(root, name, post) + _image_errors(root, name, post)
-    return errors + _orphan_page_errors(root, _slugs(posts))
+    return errors
+
+
+def _orphan_errors(root, index, slugs):
+    return _orphan_page_errors(root, slugs) + _orphan_entry_errors(index, slugs)
 
 
 def _orphan_page_errors(root, slugs):
