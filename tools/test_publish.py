@@ -787,6 +787,16 @@ def _failing_second_replace():
     return replace
 
 
+def _recording_replace(renamed):
+    real_replace = os.replace
+
+    def replace(source, target):
+        renamed[Path(target)] = Path(source).read_bytes()
+        return real_replace(source, target)
+
+    return replace
+
+
 def _relative_tree(root):
     return {path.relative_to(root): data for path, data in _tree(root).items()}
 
@@ -1127,6 +1137,19 @@ class MainTest(unittest.TestCase):
 
             self.assertFalse(_lock(root).exists())
             self.assertEqual(_tree(root), before)
+
+    def test_each_temp_file_is_complete_when_it_is_renamed_into_place(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = _blog_copy(folder, {f"{HAPPY_SLUG}.txt": _happy_post_text()})
+            renamed = {}
+
+            with mock.patch("publish.os.replace", side_effect=_recording_replace(renamed)):
+                code, out, err = _run_main(root)
+
+            self.assertEqual((code, out, err), (0, f"wrote {HAPPY_PAGE}\nwrote {INDEX_PAGE}\n", ""))
+            self.assertEqual(set(renamed), {root / HAPPY_PAGE, root / INDEX_PAGE})
+            for target, source_bytes in renamed.items():
+                self.assertEqual(source_bytes, target.read_bytes())
 
 
 if __name__ == "__main__":
