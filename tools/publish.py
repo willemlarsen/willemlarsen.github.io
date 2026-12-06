@@ -1,5 +1,6 @@
 import re
 import struct
+import sys
 from dataclasses import dataclass
 from datetime import date
 from html import escape
@@ -392,3 +393,24 @@ def _jpeg_marker(data, offset):
 
 def _is_frame_marker(marker):
     return marker in JPEG_FRAME_MARKERS and marker not in JPEG_NON_FRAME_MARKERS
+
+
+def main(root=None):
+    errors = _post_errors(Path(root or "."))
+    for error in sorted(errors):
+        print(error, file=sys.stderr)
+    return 1 if errors else 0
+
+
+def _post_errors(root):
+    errors = []
+    for path in (root / "posts").glob("*.txt"):
+        try:
+            parse_post(path.read_bytes(), f"posts/{path.name}")
+        except PostError as error:
+            errors.append(str(error))
+    return errors
+
+
+if __name__ == "__main__":
+    sys.exit(main())

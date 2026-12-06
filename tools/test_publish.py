@@ -1,6 +1,9 @@
+import io
+import shutil
 import struct
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -557,6 +560,57 @@ class ParsePostTest(unittest.TestCase):
                     str(raised.exception),
                     f"posts/watersheds.txt: {problem}",
                 )
+
+
+REAL_NOTES = Path(__file__).parent.parent / "notes"
+GOOD_POST = VALID_POST.replace("slug: watersheds", "slug: river-test").replace(
+    "image: watersheds.jpg", "image: mob-programming-rpg.jpg"
+)
+BAD_POSTS = {
+    "zz-good.txt": GOOD_POST,
+    "b-bad-date.txt": GOOD_POST.replace("date: 2026-11-30", "date: 2026-02-30"),
+    "a-typo.txt": GOOD_POST.replace("title:", "titel:"),
+}
+BAD_POSTS_STDERR = (
+    "posts/a-typo.txt: unknown header key 'titel'\n"
+    "posts/b-bad-date.txt: invalid date '2026-02-30'\n"
+)
+
+
+def _blog_copy(folder, posts):
+    root = Path(folder)
+    shutil.copytree(REAL_NOTES, root / "notes")
+    (root / "posts").mkdir()
+    for name, text in posts.items():
+        (root / "posts" / name).write_text(text, encoding="utf-8")
+    return root
+
+
+def _tree(root):
+    return {path: path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def _run_main(root):
+    from publish import main
+
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = main(root)
+    return code, out.getvalue(), err.getvalue()
+
+
+class MainTest(unittest.TestCase):
+    def test_one_bad_post_means_nothing_is_written_and_every_error_is_printed_sorted_with_exit_1(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = _blog_copy(folder, BAD_POSTS)
+            before = _tree(root)
+
+            code, out, err = _run_main(root)
+
+            self.assertEqual(err, BAD_POSTS_STDERR)
+            self.assertEqual(out, "")
+            self.assertEqual(code, 1)
+            self.assertEqual(_tree(root), before)
 
 
 if __name__ == "__main__":
