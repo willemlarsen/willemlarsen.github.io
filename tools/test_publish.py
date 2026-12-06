@@ -80,7 +80,65 @@ def _bad_date_body_or_encoding_cases():
     )
 
 
+def _titled_without_slug(title):
+    return VALID_POST.replace(_header_line("slug"), "").replace(
+        _header_line("title"), f"title: {title}\n"
+    )
+
+
+def _with_slug(slug):
+    return VALID_POST.replace(_header_line("slug"), f"slug: {slug}\n")
+
+
+def _slug_cases():
+    yield "default from title", _titled_without_slug("Watersheds"), "watersheds"
+    yield (
+        "apostrophe, accent and punctuation runs",
+        _titled_without_slug("¿Don't Panic -- Café   Notes!?"),
+        "don-t-panic-caf-notes",
+    )
+    yield (
+        "long title cut at a hyphen",
+        _titled_without_slug(
+            "A long walk through the watershed of the river that feeds the wide delta"
+        ),
+        "a-long-walk-through-the-watershed-of-the-river-that-feeds",
+    )
+    yield "long word cut at 60", _titled_without_slug("w" * 70), "w" * 60
+    yield "explicit valid slug", _with_slug("rivers-2026"), "rivers-2026"
+    yield "upper case", _with_slug("Watersheds"), "invalid slug 'Watersheds'"
+    yield "path", _with_slug("../watersheds"), "invalid slug '../watersheds'"
+    yield "leading hyphen", _with_slug("-watersheds"), "invalid slug '-watersheds'"
+    yield "too long", _with_slug("w" * 62), f"invalid slug '{'w' * 62}'"
+    yield "empty explicit", _with_slug(""), "invalid slug ''"
+    yield (
+        "punctuation-only title",
+        _titled_without_slug("?!"),
+        "empty slug from title '?!'",
+    )
+    yield (
+        "non-ASCII title",
+        _titled_without_slug("流域"),
+        "empty slug from title '流域'",
+    )
+
+
+def _slug_outcome(data):
+    try:
+        return parse_post(data, "posts/watersheds.txt").slug
+    except PostError as error:
+        return str(error).removeprefix("posts/watersheds.txt: ")
+
+
 class ParsePostTest(unittest.TestCase):
+    def test_slug_defaults_from_title_and_must_be_valid_and_non_empty(self):
+        for case, text, expected in _slug_cases():
+            with self.subTest(case=case):
+
+                outcome = _slug_outcome(text.encode())
+
+                self.assertEqual(outcome, expected)
+
     def test_valid_post_becomes_post(self):
         data = VALID_POST.encode()
 

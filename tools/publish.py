@@ -5,6 +5,9 @@ from datetime import date
 BLANK_LINES = re.compile(r"\n(?:[ \t]*\n)+")
 HEADER_LINE = re.compile(r"([a-z]+):[ \t]*(.*)")
 ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
+NOT_SLUG_CHARACTERS = re.compile(r"[^a-z0-9]+")
+DEFAULT_SLUG_LIMIT = 60
 REQUIRED_FIELDS = ("title", "date", "image", "alt")
 KNOWN_KEYS = (*REQUIRED_FIELDS, "slug")
 
@@ -30,7 +33,7 @@ def parse_post(data, name):
     return Post(
         title=_collapsed(fields["title"]),
         date=_post_date(fields["date"], name),
-        slug=fields["slug"],
+        slug=_post_slug(fields, name),
         image=fields["image"],
         alt=_collapsed(fields["alt"]),
         paragraphs=_body_paragraphs(body, name),
@@ -47,6 +50,33 @@ def _decoded(data, name):
 def _sections(text):
     header, *rest = BLANK_LINES.split(text, 1)
     return header, "".join(rest)
+
+
+def _post_slug(fields, name):
+    if "slug" not in fields:
+        return _default_slug(_collapsed(fields["title"]), name)
+    slug = fields["slug"]
+    if not SLUG.fullmatch(slug):
+        raise PostError(f"{name}: invalid slug '{slug}'")
+    return slug
+
+
+def _default_slug(title, name):
+    slug = _cut_at_hyphen(_kebab_case(title))
+    if not slug:
+        raise PostError(f"{name}: empty slug from title '{title}'")
+    return slug
+
+
+def _kebab_case(text):
+    return NOT_SLUG_CHARACTERS.sub("-", text.lower()).strip("-")
+
+
+def _cut_at_hyphen(slug):
+    if len(slug) <= DEFAULT_SLUG_LIMIT:
+        return slug
+    hyphen = slug.rfind("-", 0, DEFAULT_SLUG_LIMIT + 1)
+    return slug[:hyphen] if hyphen > 0 else slug[:DEFAULT_SLUG_LIMIT]
 
 
 def _post_date(value, name):

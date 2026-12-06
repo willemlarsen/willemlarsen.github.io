@@ -28,7 +28,7 @@
 - **Command:** `python3 tools/publish.py`, run in the blog repo root. It processes every file in posts/.
 
 ## Design (domain model; architect's condition)
-- **Domain:** `Post`, a frozen dataclass value (title, date, slug, image, alt, paragraphs), built only by `parse_post(text, name)`, which raises `PostError`.
+- **Domain:** `Post`, a frozen dataclass value (title, date, slug, image, alt, paragraphs), built only by `parse_post(data, name) (data is the file's bytes; it decodes strict UTF-8 itself — Amaya, build cycle 5)`, which raises `PostError`.
 - **Domain services:** `render_note(post, image_size) -> str` and `upsert_index(index_html, post) -> str`. Both are pure string functions.
 - **Infrastructure:** `image_size(path)` reads the JPEG or PNG header. `main()` reads posts/, validates everything, then writes only the changed files.
 - **Files:** one module, tools/publish.py (standard library only), and tests in tools/test_publish.py, run with `python3 -m unittest`.
