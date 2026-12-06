@@ -64,6 +64,10 @@ INDEX_ENTRY = (
 )
 LISTED_DATE = re.compile(r"<span>([A-Z][a-z]+) ([0-9]{1,2}), ([0-9]{4}) ·")
 SUMMARY_LIMIT = 140
+INDEX_NAME = "notes/index.html"
+GENERATED_ITEM = re.compile(r'<li data-generated="publishing-desk" data-slug="([^"]*)">')
+GENERATED_RANK = 0
+HAND_BUILT_RANK = 1
 
 
 class PostError(Exception):
@@ -239,8 +243,58 @@ def _paragraph_lines(paragraphs):
 
 def upsert_index(index_html, post):
     lines = index_html.splitlines(keepends=True)
-    lines.insert(_insertion_point(lines, post.date), _index_entry(post))
-    return "".join(lines)
+    start, end = _region(lines)
+    sort_keys = {
+        at: _listed_key(lines[at], at + 1)
+        for at in range(start, end)
+        if lines[at].lstrip().startswith("<li")
+    }
+    return "".join(_upserted(lines, sort_keys, end, post))
+
+
+def _upserted(lines, sort_keys, end, post):
+    entry, key = _index_entry(post), _sort_key(post.date, GENERATED_RANK, post.slug)
+    own = _own_line(sort_keys, post.slug)
+    if sort_keys.pop(own, None) == key:
+        lines[own] = entry
+        return lines
+    if own is not None:
+        lines[own] = ""
+    lines.insert(_insertion_point(sort_keys, key, end), entry)
+    return lines
+
+
+def _insertion_point(sort_keys, key, end):
+    return next((at for at, other in sort_keys.items() if other > key), end)
+
+
+def _region(lines):
+    try:
+        if lines.count(INDEX_REGION_START) == 1:
+            start = lines.index(INDEX_REGION_START) + 1
+            return start, lines.index(INDEX_REGION_END, start)
+    except ValueError:
+        pass
+    raise PostError(f"{INDEX_NAME}: expected exactly one notes list")
+
+
+def _own_line(sort_keys, slug):
+    owned = [at for at, key in sort_keys.items() if key[1:] == (GENERATED_RANK, slug)]
+    if len(owned) > 1:
+        raise PostError(f"{INDEX_NAME}: duplicate index entry for slug '{slug}'")
+    return next(iter(owned), None)
+
+
+def _sort_key(day, rank, slug):
+    return -day.toordinal(), rank, slug
+
+
+def _listed_key(line, number):
+    day = _listed_date(line, number)
+    generated = GENERATED_ITEM.match(line.lstrip())
+    if generated:
+        return _sort_key(day, GENERATED_RANK, generated.group(1))
+    return _sort_key(day, HAND_BUILT_RANK, "")
 
 
 def _index_entry(post):
@@ -261,21 +315,15 @@ def _summary(paragraph):
     return cut[:SUMMARY_LIMIT].rstrip() + "…"
 
 
-def _insertion_point(lines, day):
-    start = lines.index(INDEX_REGION_START) + 1
-    return next(
-        at for at, line in enumerate(lines[start:], start)
-        if line == INDEX_REGION_END or _listed_on_or_before(line, day)
-    )
-
-
-def _listed_on_or_before(line, day):
-    return line.lstrip().startswith("<li") and _listed_date(line) <= day
-
-
-def _listed_date(line):
-    month, day, year = LISTED_DATE.search(line).groups()
-    return date(int(year), MONTH_NAMES.index(month) + 1, int(day))
+def _listed_date(line, number):
+    match = LISTED_DATE.search(line)
+    try:
+        if match:
+            month, day, year = match.groups()
+            return date(int(year), MONTH_NAMES.index(month) + 1, int(day))
+    except ValueError:
+        pass
+    raise PostError(f"{INDEX_NAME}: unparseable date in line {number}")
 
 
 def image_size(path):

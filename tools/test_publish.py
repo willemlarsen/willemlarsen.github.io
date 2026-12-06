@@ -1,6 +1,7 @@
 import struct
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -313,11 +314,11 @@ def _index_post(day, paragraph=SHORT_PARAGRAPH):
     )
 
 
-def _entry(long_date, summary):
+def _entry(long_date, summary, slug="rivers"):
     return (
-        '    <li data-generated="publishing-desk" data-slug="rivers">'
+        f'    <li data-generated="publishing-desk" data-slug="{slug}">'
         '<img src="img/rivers.jpg" alt="" loading="lazy"><div>'
-        '<a href="rivers.html"><strong>Rivers &amp; Roads</strong></a>'
+        f'<a href="{slug}.html"><strong>Rivers &amp; Roads</strong></a>'
         f"<span>{long_date} · {summary}</span></div></li>\n"
     )
 
@@ -362,7 +363,87 @@ def _insertion_cases():
     )
 
 
+NEW_SUMMARY = "Short note, second line."
+OLD_ENTRY_NOV_30 = _entry("November 30, 2026", "Old summary.").replace(
+    "Rivers &amp; Roads", "Old Title"
+)
+MARKED_INDEX = _inserted(SMALL_INDEX, 3, _entry("November 20, 2026", "Old summary."))
+B_POST_INDEX = _inserted(SMALL_INDEX, 2, _entry("November 30, 2026", NEW_SUMMARY, "b-post"))
+BAD_INDEX = "notes/index.html: expected exactly one notes list"
+
+
+def _slug_post(slug, day):
+    return replace(_index_post(day), slug=slug)
+
+
+def _upsert_outcome(index_html, post):
+    try:
+        return upsert_index(index_html, post)
+    except PostError as error:
+        return str(error)
+
+
+def _undated(long_date):
+    return _inserted(SMALL_INDEX, 6, _hand_built("undated", long_date, "No date."))
+
+
+def _moving_cases():
+    yield (
+        "same date is replaced in place, even below a same-date hand-built note",
+        _inserted(SMALL_INDEX, 3, OLD_ENTRY_NOV_30),
+        _index_post(date(2026, 11, 30)),
+        _inserted(SMALL_INDEX, 3, _entry("November 30, 2026", NEW_SUMMARY)),
+    )
+    yield (
+        "a later date moves the entry up",
+        MARKED_INDEX,
+        _index_post(date(2026, 12, 5)),
+        _inserted(SMALL_INDEX, 2, _entry("December 5, 2026", NEW_SUMMARY)),
+    )
+    yield (
+        "an earlier date moves the entry down",
+        MARKED_INDEX,
+        _index_post(date(2026, 11, 4)),
+        _inserted(SMALL_INDEX, 5, _entry("November 4, 2026", NEW_SUMMARY)),
+    )
+
+
+def _same_date_cases():
+    for slug, at in (("a-post", 2), ("c-post", 3)):
+        yield (
+            f"same-date generated {slug} sorts by slug, above hand-built",
+            B_POST_INDEX,
+            _slug_post(slug, date(2026, 11, 30)),
+            _inserted(B_POST_INDEX, at, _entry("November 30, 2026", NEW_SUMMARY, slug)),
+        )
+
+
+def _bad_index_cases():
+    duplicate = _inserted(MARKED_INDEX, 3, _entry("November 20, 2026", "Copy."))
+    yield "duplicate marker", duplicate, "notes/index.html: duplicate index entry for slug 'rivers'"
+    yield "no notes list", SMALL_INDEX.replace('  <ul class="notes">\n', ""), BAD_INDEX
+    yield "unclosed notes list", SMALL_INDEX.replace("  </ul>\n", ""), BAD_INDEX
+    yield "two notes lists", SMALL_INDEX + '  <ul class="notes">\n  </ul>\n', BAD_INDEX
+    for long_date in ("Someday", "Smarch 3, 2026", "February 30, 2026"):
+        yield long_date, _undated(long_date), "notes/index.html: unparseable date in line 7"
+
+
+def _upsert_cases():
+    yield from _moving_cases()
+    yield from _same_date_cases()
+    for case, index_html, problem in _bad_index_cases():
+        yield case, index_html, _index_post(date(2026, 12, 5)), problem
+
+
 class UpsertIndexTest(unittest.TestCase):
+    def test_marked_entry_is_replaced_or_moved_same_date_entries_are_ordered_and_a_bad_index_is_refused(self):
+        for case, index_html, post, expected in _upsert_cases():
+            with self.subTest(case=case):
+
+                outcome = _upsert_outcome(index_html, post)
+
+                self.assertEqual(outcome, expected)
+
     def test_new_entry_is_inserted_by_date_with_a_cut_summary_and_every_other_line_unchanged(self):
         for case, index_html, post, expected in _insertion_cases():
             with self.subTest(case=case):
