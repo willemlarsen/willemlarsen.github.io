@@ -711,6 +711,45 @@ def _run_main(root):
     return code, out.getvalue(), err.getvalue()
 
 
+FIXTURES = Path(__file__).parent / "fixtures"
+HAPPY_SLUG = "river-crossing"
+HAPPY_PAGE = f"notes/{HAPPY_SLUG}.html"
+INDEX_PAGE = "notes/index.html"
+
+
+def _happy_post_text():
+    text = (FIXTURES / "watersheds.txt").read_text(encoding="utf-8")
+    return text.replace("slug: watersheds", f"slug: {HAPPY_SLUG}").replace(
+        "date: 2026-11-25", "date: 2026-12-05"
+    )
+
+
+def _happy_post(post_text):
+    return parse_post(post_text.encode("utf-8"), f"posts/{HAPPY_SLUG}.txt")
+
+
+def _expected_page(post):
+    return render_note(post, image_size(REAL_NOTES / "img" / post.image)).encode("utf-8")
+
+
+def _expected_index(index_bytes, post):
+    return upsert_index(index_bytes.decode("utf-8"), post).encode("utf-8")
+
+
+def _marked_lines(index_bytes):
+    marker = f'data-slug="{HAPPY_SLUG}"'.encode()
+    return [line for line in index_bytes.splitlines(keepends=True) if marker in line]
+
+
+def _unmarked_lines(index_bytes):
+    marked = _marked_lines(index_bytes)
+    return [line for line in index_bytes.splitlines(keepends=True) if line not in marked]
+
+
+def _without(tree, *paths):
+    return {path: data for path, data in tree.items() if path not in paths}
+
+
 class MainTest(unittest.TestCase):
     def test_one_bad_post_means_nothing_is_written_and_every_error_is_printed_sorted_with_exit_1(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -772,6 +811,34 @@ class MainTest(unittest.TestCase):
 
                 self.assertEqual(code, expected_code)
                 self.assertFalse(_lock(root).exists())
+
+    def test_a_happy_run_writes_the_page_and_index_and_a_second_run_changes_nothing(self):
+        post_text = _happy_post_text()
+        post = _happy_post(post_text)
+        with tempfile.TemporaryDirectory() as folder:
+            root = _blog_copy(folder, {f"{HAPPY_SLUG}.txt": post_text})
+            page, index = root / HAPPY_PAGE, root / INDEX_PAGE
+            before = _tree(root)
+
+            with self.subTest(run="first"):
+                code, out, err = _run_main(root)
+
+                after = _tree(root)
+                self.assertEqual(out, f"wrote {HAPPY_PAGE}\nwrote {INDEX_PAGE}\n")
+                self.assertEqual(err, "")
+                self.assertEqual(code, 0)
+                self.assertEqual(after[page], _expected_page(post))
+                self.assertEqual(after[index], _expected_index(before[index], post))
+                self.assertEqual(len(_marked_lines(after[index])), 1)
+                self.assertEqual(_unmarked_lines(after[index]), _unmarked_lines(before[index]))
+                self.assertEqual(_without(after, page, index), _without(before, index))
+            with self.subTest(run="second"):
+                code, out, err = _run_main(root)
+
+                self.assertEqual(out, "no changes\n")
+                self.assertEqual(err, "")
+                self.assertEqual(code, 0)
+                self.assertEqual(_tree(root), after)
 
 
 if __name__ == "__main__":

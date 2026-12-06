@@ -2,6 +2,7 @@ import os
 import re
 import struct
 import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import date
 from html import escape
@@ -422,7 +423,43 @@ def _report_plan(root):
     errors = _plan_errors(root)
     for error in sorted(errors):
         print(error, file=sys.stderr)
-    return 1 if errors else 0
+    return 1 if errors else _write_changed(root, _planned_files(root))
+
+
+def _planned_files(root):
+    posts, _ = _parsed_posts(root)
+    index = (root / INDEX_NAME).read_bytes().decode("utf-8")
+    files = {}
+    for post in sorted((post for _, post in posts), key=lambda post: post.slug):
+        size = image_size(root / "notes" / "img" / post.image)
+        files[f"notes/{post.slug}.html"] = render_note(post, size).encode("utf-8")
+        index = upsert_index(index, post)
+    files[INDEX_NAME] = index.encode("utf-8")
+    return files
+
+
+def _write_changed(root, files):
+    changed = _changed_paths(root, files)
+    for path in changed:
+        _replace(root / path, files[path])
+        print(f"wrote {path}")
+    if not changed:
+        print("no changes")
+    return 0
+
+
+def _changed_paths(root, files):
+    return [path for path, data in files.items() if _differs(root / path, data)]
+
+
+def _differs(target, data):
+    return not target.is_file() or target.read_bytes() != data
+
+
+def _replace(target, data):
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+        temp.write(data)
+    os.replace(temp.name, target)
 
 
 def _plan_errors(root):
