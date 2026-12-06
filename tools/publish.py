@@ -1,3 +1,4 @@
+import os
 import re
 import struct
 import sys
@@ -13,6 +14,7 @@ SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
 NOT_SLUG_CHARACTERS = re.compile(r"[^a-z0-9]+")
 IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.(jpg|jpeg|png)", re.IGNORECASE)
 DEFAULT_SLUG_LIMIT = 60
+LOCK_PATH = "posts/.publish.lock"
 REQUIRED_FIELDS = ("title", "date", "image", "alt")
 KNOWN_KEYS = (*REQUIRED_FIELDS, "slug")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -400,7 +402,24 @@ def _is_frame_marker(marker):
 
 
 def main(root=None):
-    errors = _plan_errors(Path(root or "."))
+    return _locked(Path(root or "."), _report_plan)
+
+
+def _locked(root, run):
+    lock = root / LOCK_PATH
+    try:
+        os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except FileExistsError:
+        print(f"{LOCK_PATH}: another run is in progress", file=sys.stderr)
+        return 1
+    try:
+        return run(root)
+    finally:
+        lock.unlink()
+
+
+def _report_plan(root):
+    errors = _plan_errors(root)
     for error in sorted(errors):
         print(error, file=sys.stderr)
     return 1 if errors else 0

@@ -679,6 +679,18 @@ def _orphan_cases():
     yield "both", _orphan_page_and_entry, ORPHAN_ENTRY_ERROR + ORPHAN_PAGE_ERROR
 
 
+LOCK_ERROR = "posts/.publish.lock: another run is in progress\n"
+
+
+def _lock(root):
+    return root / "posts" / ".publish.lock"
+
+
+def _lock_release_cases():
+    yield "only valid posts", {"river-test.txt": GOOD_POST}, 0
+    yield "a bad post", BAD_POSTS, 1
+
+
 def _blog_copy(folder, posts):
     root = Path(folder)
     shutil.copytree(REAL_NOTES, root / "notes")
@@ -739,6 +751,27 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(out, "")
                 self.assertEqual(code, 1)
                 self.assertEqual(_tree(root), before)
+
+    def test_an_existing_lock_refuses_the_run_and_a_run_that_took_the_lock_removes_it(self):
+        with self.subTest(case="existing lock"), tempfile.TemporaryDirectory() as folder:
+            root = _blog_copy(folder, {"river-test.txt": GOOD_POST})
+            _lock(root).write_text("held by another run\n", encoding="utf-8")
+            before = _tree(root)
+
+            code, out, err = _run_main(root)
+
+            self.assertEqual(err, LOCK_ERROR)
+            self.assertEqual(out, "")
+            self.assertEqual(code, 1)
+            self.assertEqual(_tree(root), before)
+        for case, posts, expected_code in _lock_release_cases():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                root = _blog_copy(folder, posts)
+
+                code, _, _ = _run_main(root)
+
+                self.assertEqual(code, expected_code)
+                self.assertFalse(_lock(root).exists())
 
 
 if __name__ == "__main__":
