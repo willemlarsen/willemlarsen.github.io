@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
-from publish import Post, PostError, image_size, parse_post, render_note, upsert_index
+from publish import Post, PostError, image_size, main, parse_post, render_note, upsert_index
 
 VALID_POST = (
     "title: Watersheds\n"
@@ -577,6 +577,73 @@ BAD_POSTS_STDERR = (
 )
 
 
+MARKER_LINE = '<meta name="generator" content="publishing-desk">\n'
+INVALID_IMAGE = "invalid image '{0}': the image must be a file in notes/img"
+
+
+def _no_setup(root):
+    pass
+
+
+def _twice_marked_page(root):
+    (root / "notes" / "river-test.html").write_text(MARKER_LINE * 2, encoding="utf-8")
+
+
+def _escaping_symlink(root):
+    outside = root / "outside.jpg"
+    shutil.copyfile(REAL_NOTES / "img" / "mob-programming-rpg.jpg", outside)
+    (root / "notes" / "img" / "escape.jpg").symlink_to(outside)
+
+
+def _broken_image(root):
+    (root / "notes" / "img" / "broken.jpg").write_bytes(b"not an image")
+
+
+def _post_with_image(image):
+    return GOOD_POST.replace("image: mob-programming-rpg.jpg", f"image: {image}")
+
+
+def _refused_plan_cases():
+    yield (
+        "hand-built collision",
+        {"watersheds.txt": GOOD_POST.replace("slug: river-test", "slug: watersheds")},
+        _no_setup,
+        "posts/watersheds.txt: slug 'watersheds' collides with hand-built note"
+        " notes/watersheds.html\n",
+    )
+    yield (
+        "two markers",
+        {"river-test.txt": GOOD_POST},
+        _twice_marked_page,
+        "posts/river-test.txt: slug 'river-test' page notes/river-test.html"
+        " has more than one generator marker\n",
+    )
+    yield (
+        "duplicate slug",
+        {"b.txt": GOOD_POST, "a.txt": GOOD_POST},
+        _no_setup,
+        "posts/a.txt: slug 'river-test' also used by posts/b.txt\n",
+    )
+    yield (
+        "symlink escaping notes/img",
+        {"escape.txt": _post_with_image("escape.jpg")},
+        _escaping_symlink,
+        f"posts/escape.txt: {INVALID_IMAGE.format('escape.jpg')}\n",
+    )
+    yield (
+        "image not in notes/img",
+        {"absent.txt": _post_with_image("absent.jpg")},
+        _no_setup,
+        f"posts/absent.txt: {INVALID_IMAGE.format('absent.jpg')}\n",
+    )
+    yield (
+        "unreadable image header",
+        {"broken.txt": _post_with_image("broken.jpg")},
+        _broken_image,
+        "notes/img/broken.jpg: truncated or malformed image header\n",
+    )
+
+
 def _blog_copy(folder, posts):
     root = Path(folder)
     shutil.copytree(REAL_NOTES, root / "notes")
@@ -591,8 +658,6 @@ def _tree(root):
 
 
 def _run_main(root):
-    from publish import main
-
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         code = main(root)
@@ -611,6 +676,20 @@ class MainTest(unittest.TestCase):
             self.assertEqual(out, "")
             self.assertEqual(code, 1)
             self.assertEqual(_tree(root), before)
+
+    def test_slug_collisions_and_images_outside_notes_img_are_refused_with_exit_1_and_nothing_written(self):
+        for case, posts, setup, expected in _refused_plan_cases():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                root = _blog_copy(folder, posts)
+                setup(root)
+                before = _tree(root)
+
+                code, out, err = _run_main(root)
+
+                self.assertEqual(err, expected)
+                self.assertEqual(out, "")
+                self.assertEqual(code, 1)
+                self.assertEqual(_tree(root), before)
 
 
 if __name__ == "__main__":

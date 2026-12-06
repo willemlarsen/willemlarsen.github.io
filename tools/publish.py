@@ -69,6 +69,7 @@ INDEX_NAME = "notes/index.html"
 GENERATED_ITEM = re.compile(r'<li data-generated="publishing-desk" data-slug="([^"]*)">')
 GENERATED_RANK = 0
 HAND_BUILT_RANK = 1
+GENERATOR_MARKER = b'<meta name="generator" content="publishing-desk">'
 
 
 class PostError(Exception):
@@ -122,10 +123,12 @@ def _post_slug(fields, name):
 
 def _post_image(image, name):
     if not IMAGE_NAME.fullmatch(image):
-        raise PostError(
-            f"{name}: invalid image '{image}': the image must be a file in notes/img"
-        )
+        raise PostError(_invalid_image(name, image))
     return image
+
+
+def _invalid_image(name, image):
+    return f"{name}: invalid image '{image}': the image must be a file in notes/img"
 
 
 def _default_slug(title, name):
@@ -327,28 +330,29 @@ def _listed_date(line, number):
     raise PostError(f"{INDEX_NAME}: unparseable date in line {number}")
 
 
-def image_size(path):
-    data = _image_bytes(path)
-    read_size = _size_reader(data, path)
+def image_size(path, name=None):
+    name = path if name is None else name
+    data = _image_bytes(path, name)
+    read_size = _size_reader(data, path, name)
     try:
         return _positive(read_size(data))
     except (struct.error, IndexError, ValueError):
-        raise PostError(f"{path}: truncated or malformed image header") from None
+        raise PostError(f"{name}: truncated or malformed image header") from None
 
 
-def _image_bytes(path):
+def _image_bytes(path, name):
     try:
         return Path(path).read_bytes()
     except OSError:
-        raise PostError(f"{path}: unreadable image") from None
+        raise PostError(f"{name}: unreadable image") from None
 
 
-def _size_reader(data, path):
+def _size_reader(data, path, name):
     image_format = _image_format(data)
     if image_format is None:
-        raise PostError(f"{path}: truncated or malformed image header")
+        raise PostError(f"{name}: truncated or malformed image header")
     if EXTENSION_FORMATS.get(Path(path).suffix.lower()) != image_format:
-        raise PostError(f"{path}: extension does not match the image format")
+        raise PostError(f"{name}: extension does not match the image format")
     return _png_size if image_format == "png" else _jpeg_size
 
 
@@ -396,20 +400,62 @@ def _is_frame_marker(marker):
 
 
 def main(root=None):
-    errors = _post_errors(Path(root or "."))
+    errors = _plan_errors(Path(root or "."))
     for error in sorted(errors):
         print(error, file=sys.stderr)
     return 1 if errors else 0
 
 
-def _post_errors(root):
-    errors = []
-    for path in (root / "posts").glob("*.txt"):
+def _plan_errors(root):
+    posts, errors = _parsed_posts(root)
+    errors += _duplicate_slug_errors(posts)
+    for name, post in posts:
+        errors += _page_errors(root, name, post) + _image_errors(root, name, post)
+    return errors
+
+
+def _parsed_posts(root):
+    posts, errors = [], []
+    for path in sorted((root / "posts").glob("*.txt")):
+        name = f"posts/{path.name}"
         try:
-            parse_post(path.read_bytes(), f"posts/{path.name}")
+            posts.append((name, parse_post(path.read_bytes(), name)))
         except PostError as error:
             errors.append(str(error))
+    return posts, errors
+
+
+def _duplicate_slug_errors(posts):
+    owners, errors = {}, []
+    for name, post in posts:
+        owner = owners.setdefault(post.slug, name)
+        if owner != name:
+            errors.append(f"{owner}: slug '{post.slug}' also used by {name}")
     return errors
+
+
+def _page_errors(root, name, post):
+    page = f"notes/{post.slug}.html"
+    if not (root / page).exists():
+        return []
+    markers = (root / page).read_bytes().splitlines().count(GENERATOR_MARKER)
+    if markers == 0:
+        return [f"{name}: slug '{post.slug}' collides with hand-built note {page}"]
+    if markers > 1:
+        return [f"{name}: slug '{post.slug}' page {page} has more than one generator marker"]
+    return []
+
+
+def _image_errors(root, name, post):
+    folder = root / "notes" / "img"
+    real = (folder / post.image).resolve()
+    if not (real.is_relative_to(folder.resolve()) and real.is_file()):
+        return [_invalid_image(name, post.image)]
+    try:
+        image_size(folder / post.image, f"notes/img/{post.image}")
+    except PostError as error:
+        return [str(error)]
+    return []
 
 
 if __name__ == "__main__":
