@@ -1,5 +1,6 @@
 import os
 import re
+import stat
 import struct
 import sys
 import tempfile
@@ -16,6 +17,7 @@ NOT_SLUG_CHARACTERS = re.compile(r"[^a-z0-9]+")
 IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.(jpg|jpeg|png)", re.IGNORECASE)
 DEFAULT_SLUG_LIMIT = 60
 LOCK_PATH = "posts/.publish.lock"
+NEW_FILE_MODE = 0o644
 REQUIRED_FIELDS = ("title", "date", "image", "alt")
 KNOWN_KEYS = (*REQUIRED_FIELDS, "slug")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -552,7 +554,12 @@ def _replace(target, data):
     with tempfile.NamedTemporaryFile(dir=target.parent, delete_on_close=False) as temp:
         temp.write(data)
         temp.close()
+        os.chmod(temp.name, _target_mode(target))
         os.replace(temp.name, target)
+
+
+def _target_mode(target):
+    return stat.S_IMODE(os.stat(target).st_mode) if target.exists() else NEW_FILE_MODE
 
 
 def _post_errors(root, posts):

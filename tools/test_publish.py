@@ -2,6 +2,7 @@ import errno
 import io
 import os
 import shutil
+import stat
 import struct
 import tempfile
 import unittest
@@ -749,6 +750,14 @@ def _unmarked_lines(index_bytes):
     return [line for line in index_bytes.splitlines(keepends=True) if line not in marked]
 
 
+INDEX_MODES = (0o644, 0o664)
+NEW_FILE_MODE = 0o644
+
+
+def _mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
 def _without(tree, *paths):
     return {path: data for path, data in tree.items() if path not in paths}
 
@@ -981,6 +990,18 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(err, "")
                 self.assertEqual(code, 0)
                 self.assertEqual(_tree(root), after)
+
+    def test_a_rewritten_file_keeps_its_original_mode_and_a_new_page_gets_0644(self):
+        for index_mode in INDEX_MODES:
+            with self.subTest(index_mode=oct(index_mode)), tempfile.TemporaryDirectory() as folder:
+                root = _blog_copy(folder, {f"{HAPPY_SLUG}.txt": _happy_post_text()})
+                (root / INDEX_PAGE).chmod(index_mode)
+
+                code, out, err = _run_main(root)
+
+                self.assertEqual((code, out, err), (0, f"wrote {HAPPY_PAGE}\nwrote {INDEX_PAGE}\n", ""))
+                self.assertEqual(_mode(root / INDEX_PAGE), index_mode)
+                self.assertEqual(_mode(root / HAPPY_PAGE), NEW_FILE_MODE)
 
     def test_a_failed_second_write_leaves_a_partial_commit_exits_2_and_a_clean_rerun_completes_it(self):
         expected = _uninterrupted_tree(TWO_POSTS)
