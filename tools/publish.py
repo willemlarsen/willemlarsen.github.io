@@ -481,20 +481,43 @@ def _locked(root, run):
 
 
 def _report_plan(root):
-    errors = _plan_errors(root)
-    return _report_errors(errors) if errors else _write_changed(root, _planned_files(root))
+    errors, files = _plan(root)
+    return _report_errors(errors) if errors else _write_changed(root, files)
 
 
-def _planned_files(root):
-    posts, _ = _parsed_posts(root)
-    index = (root / INDEX_NAME).read_bytes().decode("utf-8")
+def _plan(root):
+    posts, errors = _parsed_posts(root)
+    errors += _post_errors(root, posts)
+    try:
+        index = _new_index(root, posts)
+    except PostError as error:
+        return [*errors, str(error)], {}
+    errors += _orphan_entry_errors(index, _slugs(posts))
+    return errors, {} if errors else _planned_files(root, posts, index)
+
+
+def _new_index(root, posts):
+    index = _decoded((root / INDEX_NAME).read_bytes(), INDEX_NAME)
+    for post in _by_slug(posts):
+        index = upsert_index(index, post)
+    return index
+
+
+def _planned_files(root, posts, index):
     files = {}
-    for post in sorted((post for _, post in posts), key=lambda post: post.slug):
+    for post in _by_slug(posts):
         size = image_size(root / "notes" / "img" / post.image)
         files[f"notes/{post.slug}.html"] = render_note(post, size).encode("utf-8")
-        index = upsert_index(index, post)
     files[INDEX_NAME] = index.encode("utf-8")
     return files
+
+
+def _by_slug(posts):
+    return sorted((post for _, post in posts), key=lambda post: post.slug)
+
+
+def _slugs(posts):
+    return {post.slug for _, post in posts}
 
 
 def _write_changed(root, files):
@@ -531,16 +554,11 @@ def _replace(target, data):
         os.replace(temp.name, target)
 
 
-def _plan_errors(root):
-    posts, errors = _parsed_posts(root)
-    errors += _duplicate_slug_errors(posts)
+def _post_errors(root, posts):
+    errors = _duplicate_slug_errors(posts)
     for name, post in posts:
         errors += _page_errors(root, name, post) + _image_errors(root, name, post)
-    return errors + _orphan_errors(root, {post.slug for _, post in posts})
-
-
-def _orphan_errors(root, slugs):
-    return _orphan_page_errors(root, slugs) + _orphan_entry_errors(root, slugs)
+    return errors + _orphan_page_errors(root, _slugs(posts))
 
 
 def _orphan_page_errors(root, slugs):
@@ -551,18 +569,17 @@ def _orphan_page_errors(root, slugs):
     ]
 
 
-def _orphan_entry_errors(root, slugs):
+def _orphan_entry_errors(index, slugs):
     return [
         f"{INDEX_NAME}: orphaned index entry for slug '{slug}':"
         " restore its post's slug or delete the entry"
-        for slug in _generated_slugs(root / INDEX_NAME)
+        for slug in _generated_slugs(index)
         if slug not in slugs
     ]
 
 
 def _generated_slugs(index):
-    lines = index.read_text(encoding="utf-8").splitlines()
-    entries = (GENERATED_ITEM.match(line.lstrip()) for line in lines)
+    entries = (GENERATED_ITEM.match(line.lstrip()) for line in index.splitlines())
     return [entry.group(1) for entry in entries if entry]
 
 

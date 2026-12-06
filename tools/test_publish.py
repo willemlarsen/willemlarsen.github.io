@@ -836,6 +836,32 @@ def _permissions(changes):
             path.chmod(mode)
 
 
+def _rewrite_index(root, old, new):
+    index = root / "notes" / "index.html"
+    index.write_text(index.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+
+def _undatable_entry(root):
+    _rewrite_index(root, "<span>November 25, 2026 ·", "<span>Someday ·")
+
+
+def _notes_list_removed(root):
+    _rewrite_index(root, '  <ul class="notes">\n', "")
+
+
+def _index_not_utf8(root):
+    index = root / "notes" / "index.html"
+    index.write_bytes(index.read_bytes() + b"\xff\n")
+
+
+def _index_error_cases():
+    yield "undatable entry", _undatable_entry, "notes/index.html: unparseable date in line 20\n"
+    yield "no notes list", _notes_list_removed, (
+        "notes/index.html: expected exactly one notes list\n"
+    )
+    yield "not UTF-8", _index_not_utf8, "notes/index.html: not valid UTF-8\n"
+
+
 def _uninterrupted_tree(posts):
     with tempfile.TemporaryDirectory() as folder:
         root = _blog_copy(folder, posts)
@@ -969,6 +995,21 @@ class MainTest(unittest.TestCase):
 
                 with _permissions(changes):
                     code, out, err = _run_main(root)
+
+                self.assertEqual(err, expected)
+                self.assertEqual(out, "")
+                self.assertEqual(code, 1)
+                self.assertEqual(_tree(root), before)
+                self.assertFalse(_lock(root).exists())
+
+    def test_an_index_that_cannot_be_parsed_or_decoded_is_a_plan_error_with_exit_1_no_lock_and_nothing_written(self):
+        for case, setup, expected in _index_error_cases():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                root = _blog_copy(folder, {"river-test.txt": GOOD_POST})
+                setup(root)
+                before = _tree(root)
+
+                code, out, err = _run_main(root)
 
                 self.assertEqual(err, expected)
                 self.assertEqual(out, "")
