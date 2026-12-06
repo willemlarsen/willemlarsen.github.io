@@ -24,6 +24,10 @@ JPEG_MARKER_PREFIX = 0xFF
 JPEG_FRAME_MARKERS = range(0xC0, 0xD0)
 JPEG_NON_FRAME_MARKERS = (0xC4, 0xC8, 0xCC)
 EXTENSION_FORMATS = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg"}
+MONTH_NAMES = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
 NOTE_PAGE = """<!doctype html>
 <html lang="en">
 <head>
@@ -197,7 +201,7 @@ def render_note(post, image_size):
     width, height = image_size
     return NOTE_PAGE.format(
         title=escape(post.title),
-        description=escape(post.paragraphs[0]),
+        description=escape(_one_line(post.paragraphs[0])),
         date=_long_date(post.date),
         image=escape(post.image),
         alt=escape(post.alt),
@@ -208,11 +212,19 @@ def render_note(post, image_size):
 
 
 def _long_date(day):
-    return f"{day:%B} {day.day}, {day.year}"
+    return f"{MONTH_NAMES[day.month - 1]} {day.day}, {day.year}"
+
+
+def _one_line(paragraph):
+    return paragraph.replace("\n", " ")
+
+
+def _with_breaks(paragraph):
+    return escape(paragraph).replace("\n", "<br>")
 
 
 def _paragraph_lines(paragraphs):
-    return "\n".join(f"  <p>{escape(paragraph)}</p>" for paragraph in paragraphs)
+    return "\n".join(f"  <p>{_with_breaks(paragraph)}</p>" for paragraph in paragraphs)
 
 
 def image_size(path):

@@ -230,6 +230,34 @@ class ImageSizeTest(unittest.TestCase):
                     self.assertEqual(outcome, expected)
 
 
+MARKUP = "<>&\"'"
+ESCAPED_MARKUP = "&lt;&gt;&amp;&quot;&#x27;"
+MARKUP_POST = (
+    f"title: Odd {MARKUP} marks\n"
+    "date: 2026-12-05\n"
+    "slug: odd-marks\n"
+    "image: odd.png\n"
+    f"alt: A sign reading {MARKUP}\n"
+    "\n"
+    f"First line {MARKUP}\n"
+    "second line.\n"
+    "\n"
+    "Second paragraph.\n"
+)
+
+
+def _markup_fragments():
+    return (
+        f"<title>Odd {ESCAPED_MARKUP} marks · Willem Larsen</title>",
+        f'<meta name="description" content="First line {ESCAPED_MARKUP} second line.">',
+        f"<h1>Odd {ESCAPED_MARKUP} marks</h1>",
+        '<p class="date">December 5, 2026</p>',
+        f'alt="A sign reading {ESCAPED_MARKUP}"',
+        f"  <p>First line {ESCAPED_MARKUP}<br>second line.</p>",
+        "  <p>Second paragraph.</p>",
+    )
+
+
 class RenderNoteTest(unittest.TestCase):
     def test_watersheds_post_renders_to_the_fixture_page(self):
         fixtures = Path(__file__).parent / "fixtures"
@@ -239,6 +267,15 @@ class RenderNoteTest(unittest.TestCase):
         page = render_note(post, (1400, 933))
 
         self.assertEqual(page, expected)
+
+    def test_line_breaks_become_br_and_markup_characters_are_escaped_in_every_context(self):
+        post = parse_post(MARKUP_POST.encode(), "posts/odd-marks.txt")
+
+        page = render_note(post, (800, 600))
+
+        for fragment in _markup_fragments():
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, page)
 
 
 class ParsePostTest(unittest.TestCase):
