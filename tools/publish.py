@@ -2,6 +2,7 @@ import re
 import struct
 from dataclasses import dataclass
 from datetime import date
+from html import escape
 from pathlib import Path
 
 BLANK_LINES = re.compile(r"\n(?:[ \t]*\n)+")
@@ -23,6 +24,32 @@ JPEG_MARKER_PREFIX = 0xFF
 JPEG_FRAME_MARKERS = range(0xC0, 0xD0)
 JPEG_NON_FRAME_MARKERS = (0xC4, 0xC8, 0xCC)
 EXTENSION_FORMATS = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg"}
+NOTE_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} · Willem Larsen</title>
+<meta name="description" content="{description}">
+<meta name="generator" content="publishing-desk">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Nunito:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<main class="note">
+  <nav><a href="../">Willem Larsen</a> · <a href="./">Field notes</a></nav>
+  <h1>{title}</h1>
+  <p class="date">{date}</p>
+  <img class="art" src="img/{image}" alt="{alt}" width="{width}" height="{height}">
+{paragraphs}
+  <p class="about">Field notes from my work at <a href="https://clickchain.ai">ClickChain AI</a>. I write the notes by hand; the images are made with AI.</p>
+</main>
+<footer class="banner">Willem Larsen · Designing agentic systems people can trust</footer>
+</body>
+</html>
+"""
 
 
 class PostError(Exception):
@@ -164,6 +191,28 @@ def _paragraphs(body):
 
 def _paragraph(block):
     return "\n".join(line.rstrip() for line in block.splitlines()).strip()
+
+
+def render_note(post, image_size):
+    width, height = image_size
+    return NOTE_PAGE.format(
+        title=escape(post.title),
+        description=escape(post.paragraphs[0]),
+        date=_long_date(post.date),
+        image=escape(post.image),
+        alt=escape(post.alt),
+        width=width,
+        height=height,
+        paragraphs=_paragraph_lines(post.paragraphs),
+    )
+
+
+def _long_date(day):
+    return f"{day:%B} {day.day}, {day.year}"
+
+
+def _paragraph_lines(paragraphs):
+    return "\n".join(f"  <p>{escape(paragraph)}</p>" for paragraph in paragraphs)
 
 
 def image_size(path):

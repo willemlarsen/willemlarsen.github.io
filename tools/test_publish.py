@@ -4,7 +4,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-from publish import Post, PostError, image_size, parse_post
+from publish import Post, PostError, image_size, parse_post, render_note
 
 VALID_POST = (
     "title: Watersheds\n"
@@ -228,6 +228,17 @@ class ImageSizeTest(unittest.TestCase):
                     outcome = _image_size_outcome(path)
 
                     self.assertEqual(outcome, expected)
+
+
+class RenderNoteTest(unittest.TestCase):
+    def test_watersheds_post_renders_to_the_fixture_page(self):
+        fixtures = Path(__file__).parent / "fixtures"
+        post = parse_post((fixtures / "watersheds.txt").read_bytes(), "posts/watersheds.txt")
+        expected = (fixtures / "watersheds.html").read_text(encoding="utf-8")
+
+        page = render_note(post, (1400, 933))
+
+        self.assertEqual(page, expected)
 
 
 class ParsePostTest(unittest.TestCase):

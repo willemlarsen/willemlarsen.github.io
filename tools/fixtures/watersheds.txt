@@ -1,0 +1,19 @@
+title: Watersheds and Wastelands
+date: 2026-11-25
+slug: watersheds
+image: mob-programming-rpg.jpg
+alt: Storybook cartoon of a joyful mob of people, a robot and cats playing the Mob Programming RPG around a game board, with signs contrasting the thriving mob and the swampy mob.
+
+Some non-deterministic holiday week thoughts -
+
+Why do some complex systems thrive, accumulating more and more flow until they resemble healthy watersheds?
+
+Why do others accumulate frictions and dry out, becoming an arid wasteland?
+
+The quest for looking for common patterns in complex systems never ends; and each system has its own personality, each set of conditions that requires patterns to be adapted for that context.
+
+AI has opened up an application for complex systems design that I honestly never expected. The agents say "yes!" to everything so readily, it opens up opportunities for safe and high-quality technical solutions at scale that simply weren't there before.
+
+For tech coaches and all those concerned about safety and quality - QA, SRE, Security, and more - it's now possible to get the increased resilience at a scale that we always knew the industry desperately needed. At the same time, the lack of knowledge of systems design - the "orchestrator" mindset, along with swarms and "mega-agent" thinking - threatens to perpetuate the same old siloed solutions.
+
+We can do this - put on your systems thinking hats and get to work!
