@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
 
-from publish import Post, parse_post
+from publish import Post, PostError, parse_post
 
 VALID_POST = (
     "title: Watersheds\n"
@@ -17,6 +17,20 @@ VALID_POST = (
     "\n"
     "Third paragraph.\n"
 )
+
+
+def _header_line(field):
+    return next(
+        line for line in VALID_POST.splitlines(keepends=True)
+        if line.startswith(f"{field}:")
+    )
+
+
+def _required_field_cases():
+    for field in ("title", "date", "image", "alt"):
+        line = _header_line(field)
+        yield field, "missing", VALID_POST.replace(line, "")
+        yield field, "empty", VALID_POST.replace(line, f"{field}:   \n")
 
 
 class ParsePostTest(unittest.TestCase):
@@ -71,6 +85,18 @@ class ParsePostTest(unittest.TestCase):
                 ),
             ),
         )
+
+    def test_missing_or_empty_required_field_is_refused(self):
+        for field, problem, text in _required_field_cases():
+            with self.subTest(field=field, problem=problem):
+
+                with self.assertRaises(PostError) as raised:
+                    parse_post(text, "posts/watersheds.txt")
+
+                self.assertEqual(
+                    str(raised.exception),
+                    f"posts/watersheds.txt: {problem} {field}",
+                )
 
 
 if __name__ == "__main__":
