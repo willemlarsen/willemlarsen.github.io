@@ -70,6 +70,9 @@ TODAY_X_POST = TODAY_POST.replace(b"river.jpg", b"x.jpg")
 RELEASED_X_POST = THIRTY_DAYS_AGO_POST.replace(b"otter.jpg", b"x.jpg")
 EDITED_X_POST = TODAY_X_POST.replace(b"First paragraph.", b"First draft.")
 UNPARSEABLE_X_POST = RELEASED_X_POST.replace(b"date: 2026-11-07", b"date: 2026-11-7")
+FIVE_DAYS_AHEAD_X_POST = TOMORROW_POST.replace(b"date: 2026-12-08", b"date: 2026-12-12").replace(
+    b"heron.jpg", b"x.jpg"
+)
 
 
 def _queue_with_post(queue, file_name="river-crossing.txt", post=TODAY_POST):
@@ -111,8 +114,13 @@ def _still_dated(paths, mtime_ns):
 
 
 def _released_or_errors(queue, blog, now):
+    outcome = _outcome_or_errors(queue, blog, now)
+    return outcome.released if isinstance(outcome, Released) else outcome
+
+
+def _outcome_or_errors(queue, blog, now):
     try:
-        return release(queue, blog, now).released
+        return release(queue, blog, now)
     except ReleaseError as error:
         return error.errors
 
@@ -382,6 +390,39 @@ class ReleaseTest(unittest.TestCase):
                 ("queue/posts/2026-12-07-a-river.txt: image 'x.jpg' is also used by a post not yet due",),
             )
             self.assertEqual(_blog_files(blog), [])
+
+    def test_a_post_days_ahead_sharing_a_due_image_fails_the_run_and_a_held_post_sharing_one_does_not(self):
+        due = "posts/2026-12-07-a-river.txt"
+        held = "posts/2026-11-07-otter.txt"
+        cases = (
+            (
+                "five days ahead",
+                "posts/2026-12-12-b-heron.txt",
+                FIVE_DAYS_AHEAD_X_POST,
+                ("queue/posts/2026-12-07-a-river.txt: image 'x.jpg' is also used by a post not yet due",),
+                {},
+            ),
+            (
+                "held",
+                held,
+                RELEASED_X_POST,
+                Released((due,), (), ((held, date(2026, 11, 7)),), ("x.jpg",)),
+                {due: TODAY_X_POST, "notes/img/x.jpg": IMAGE_BYTES},
+            ),
+        )
+        for label, sharer, sharer_post, expected, blog_after in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                queue, blog = Path(temp, "queue"), Path(temp, "blog")
+                _queue_with_post(queue, "2026-12-07-a-river.txt", TODAY_X_POST)
+                (queue / sharer).write_bytes(sharer_post)
+                (queue / "img" / "x.jpg").write_bytes(IMAGE_BYTES)
+                _empty_blog(blog)
+                now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+                outcome = _outcome_or_errors(queue, blog, now)
+
+                self.assertEqual(outcome, expected)
+                self.assertEqual(_blog_contents(blog), blog_after)
 
     def test_a_different_blog_image_is_overwritten_only_when_a_blog_post_names_it(self):
         would_overwrite = ("queue/posts/2026-12-07-a-river.txt: would overwrite notes/img/x.jpg",)
