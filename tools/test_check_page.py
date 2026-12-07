@@ -1,8 +1,11 @@
+import contextlib
+import io
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
-from check_page import check_page
+from check_page import check_page, main
 
 NOTE_PAGE = (Path(__file__).parent / "fixtures" / "watersheds.html").read_text(encoding="utf-8")
 ART_ALT = re.compile(r' alt="[^"]*"')
@@ -45,6 +48,53 @@ class CheckPageTest(unittest.TestCase):
                 problems = check_page(html_text, "note")
 
                 self.assertEqual(problems, expected)
+
+
+INDEX_PAGE = (Path(__file__).parent.parent / "notes" / "index.html").read_text(encoding="utf-8")
+WROTE_BOTH = "wrote notes/watersheds.html\nwrote notes/index.html\n"
+ART_ALT_LINE = "notes/watersheds.html: art image alt is empty or missing"
+EXTRA_IMG_LINE = "notes/watersheds.html: img without alt: img/extra.jpg"
+CLI_CASES = (
+    ("index and note as generated", INDEX_PAGE, NOTE_PAGE, WROTE_BOTH, (0, "")),
+    ("note art alt emptied", INDEX_PAGE, ART_ALT.sub(' alt=""', NOTE_PAGE, count=1), WROTE_BOTH, (1, ART_ALT_LINE + "\n")),
+    (
+        "thumbnail with a non-empty alt",
+        INDEX_PAGE.replace('alt=""', 'alt="A watershed"', 1),
+        NOTE_PAGE,
+        WROTE_BOTH,
+        (0, ""),
+    ),
+    (
+        "extra img without alt after the art",
+        INDEX_PAGE,
+        _broken('height="933">', 'height="933"><img src="img/extra.jpg">'),
+        WROTE_BOTH,
+        (1, EXTRA_IMG_LINE + "\n"),
+    ),
+    ("no changes", INDEX_PAGE, "<p>never read</p>", "no changes\n", (0, "")),
+)
+
+
+def _run_cli(root, index_text, note_text, wrote_text):
+    (root / "notes").mkdir()
+    (root / "notes" / "index.html").write_text(index_text, encoding="utf-8")
+    (root / "notes" / "watersheds.html").write_text(note_text, encoding="utf-8")
+    (root / "wrote.txt").write_text(wrote_text, encoding="utf-8")
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        exit_code = main(["--blog", str(root), "--wrote", str(root / "wrote.txt")])
+    return exit_code, stderr.getvalue()
+
+
+class CheckPageCliTest(unittest.TestCase):
+    def test_the_cli_checks_each_written_page_by_kind_and_exits_1_on_any_problem(self):
+        for case, index_text, note_text, wrote_text, expected in CLI_CASES:
+            with self.subTest(case), tempfile.TemporaryDirectory() as temp:
+                outcome = _run_cli(Path(temp), index_text, note_text, wrote_text)
+
+                self.assertEqual(outcome, expected)
+        with self.subTest("unknown page kind"), self.assertRaises(ValueError):
+            check_page(NOTE_PAGE, "post")
 
 
 if __name__ == "__main__":
