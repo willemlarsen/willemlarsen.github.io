@@ -17,7 +17,17 @@ TODAY_POST = (
     "First paragraph.\n"
 ).encode()
 DST_START_POST = TODAY_POST.replace(b"date: 2026-12-07", b"date: 2026-03-08")
+TOMORROW_POST = (
+    "title: Heron Morning\n"
+    "date: 2026-12-08\n"
+    "slug: heron-morning\n"
+    "image: heron.jpg\n"
+    "alt: A heron standing in reeds\n"
+    "\n"
+    "Not yet.\n"
+).encode()
 IMAGE_BYTES = b"\xff\xd8\xff\xd9"
+HERON_BYTES = b"\xff\xd8heron\xff\xd9"
 
 
 def _queue_with_post(queue, file_name="river-crossing.txt", post=TODAY_POST):
@@ -30,6 +40,18 @@ def _queue_with_post(queue, file_name="river-crossing.txt", post=TODAY_POST):
 def _empty_blog(blog):
     (blog / "posts").mkdir(parents=True)
     (blog / "notes" / "img").mkdir(parents=True)
+
+
+def _blog_files(blog):
+    return sorted(p.relative_to(blog).as_posix() for p in blog.rglob("*") if p.is_file())
+
+
+def _files_holding(blog, secrets):
+    return [name for name in _blog_files(blog) if _holds_any((blog / name).read_bytes(), secrets)]
+
+
+def _holds_any(content, secrets):
+    return any(secret in content for secret in secrets)
 
 
 class ReleaseTest(unittest.TestCase):
@@ -64,7 +86,7 @@ class ReleaseTest(unittest.TestCase):
             released = release(queue, blog, now)
 
             self.assertEqual(released, Released(released=(), unchanged=(), held=(), images=()))
-            self.assertEqual(sorted(p.name for p in blog.rglob("*") if p.is_file()), [])
+            self.assertEqual(_blog_files(blog), [])
 
     def test_today_is_the_pacific_date_across_dst(self):
         due = ("posts/2026-03-08-river.txt",)
@@ -85,6 +107,29 @@ class ReleaseTest(unittest.TestCase):
                     released,
                     Released(released=expected_posts, unchanged=(), held=(), images=expected_images),
                 )
+
+    def test_a_post_dated_tomorrow_and_its_image_never_reach_the_blog_tree(self):
+        with tempfile.TemporaryDirectory() as temp:
+            queue, blog = Path(temp, "queue"), Path(temp, "blog")
+            _queue_with_post(queue)
+            (queue / "posts" / "2026-12-08-heron.txt").write_bytes(TOMORROW_POST)
+            (queue / "img" / "heron.jpg").write_bytes(HERON_BYTES)
+            _empty_blog(blog)
+            now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+            released = release(queue, blog, now)
+
+            self.assertEqual(
+                released,
+                Released(
+                    released=("posts/river-crossing.txt",),
+                    unchanged=(),
+                    held=(),
+                    images=("river.jpg",),
+                ),
+            )
+            self.assertEqual(_blog_files(blog), ["notes/img/river.jpg", "posts/river-crossing.txt"])
+            self.assertEqual(_files_holding(blog, (b"heron-morning", b"Heron Morning", HERON_BYTES)), [])
 
 
 if __name__ == "__main__":
