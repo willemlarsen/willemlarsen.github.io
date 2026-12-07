@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from release import Released, release
+from release import Released, ReleaseError, release
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 TODAY_POST = (
@@ -216,6 +216,29 @@ class ReleaseTest(unittest.TestCase):
 
                 self.assertEqual(released, expected)
                 self.assertEqual(_blog_files(blog), expected_files)
+
+    def test_any_invalid_queued_post_raises_release_error_with_sorted_problems_and_copies_nothing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            queue, blog = Path(temp, "queue"), Path(temp, "blog")
+            _queue_with_post(queue, "2026-12-07-a-river.txt")
+            bad_date = TODAY_POST.replace(b"date: 2026-12-07", b"date: 2026-12-7")
+            (queue / "posts" / "2026-12-07-crane.txt").write_bytes(bad_date)
+            unknown_key = TOMORROW_POST.replace(b"title:", b"titel:")
+            (queue / "posts" / "2026-12-08-heron.txt").write_bytes(unknown_key)
+            _empty_blog(blog)
+            now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+            with self.assertRaises(ReleaseError) as raised:
+                release(queue, blog, now)
+
+            self.assertEqual(
+                raised.exception.errors,
+                (
+                    "queue/posts/2026-12-07-crane.txt: invalid date '2026-12-7'",
+                    "queue/posts/2026-12-08-heron.txt: unknown header key 'titel'",
+                ),
+            )
+            self.assertEqual(_blog_files(blog), [])
 
 
 if __name__ == "__main__":

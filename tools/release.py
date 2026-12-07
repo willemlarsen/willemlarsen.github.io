@@ -4,11 +4,21 @@ from datetime import date, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from publish import parse_post
+from publish import PostError, parse_post
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 RELEASE_TIME = time(6, 0)
 CATCH_UP = timedelta(days=2)
+
+
+class ReleaseError(Exception):
+    def __init__(self, errors):
+        self._errors = tuple(sorted(errors))
+        super().__init__("\n".join(self._errors))
+
+    @property
+    def errors(self):
+        return self._errors
 
 
 @dataclass(frozen=True)
@@ -49,10 +59,20 @@ class CatchUpWindow:
 
 
 def _read_queue(queue):
-    return [
-        (f"posts/{path.name}", parse_post(path.read_bytes(), f"queue/posts/{path.name}"))
-        for path in sorted((queue / "posts").glob("*.txt"))
-    ]
+    queued, problems = [], []
+    for path in sorted((queue / "posts").glob("*.txt")):
+        _parse_into(path, queued, problems)
+    if problems:
+        raise ReleaseError(problems)
+    return queued
+
+
+def _parse_into(path, queued, problems):
+    name = f"posts/{path.name}"
+    try:
+        queued.append((name, parse_post(path.read_bytes(), f"queue/{name}")))
+    except PostError as error:
+        problems.append(str(error))
 
 
 def _posts_where(queued, keep):
