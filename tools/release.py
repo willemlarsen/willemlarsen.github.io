@@ -24,6 +24,11 @@ class ReleaseError(Exception):
         return self._errors
 
 
+class CopyError(Exception):
+    def __init__(self, path, reason):
+        super().__init__(f"{path}: copy failed: {reason}")
+
+
 @dataclass(frozen=True)
 class Released:
     released: tuple
@@ -47,8 +52,7 @@ def release(queue_root, blog_root, now, backfill=False):
         + _overwrite_problems(due, queue, blog)
     )
     changed, unchanged = _split_by_change(due, queue, blog)
-    for name, post in changed:
-        _copy_post(name, post, queue, blog)
+    _copy_all(changed, queue, blog)
     return _released(changed, unchanged, _posts_where(queued, window.is_held))
 
 
@@ -180,6 +184,14 @@ def _names(entries):
     return tuple(name for name, _ in entries)
 
 
+def _copy_all(changed, queue, blog):
+    for name, post in changed:
+        try:
+            _copy_post(name, post, queue, blog)
+        except OSError as error:
+            raise CopyError(name, error.strerror) from error
+
+
 def _copy_post(name, post, queue, blog):
     shutil.copyfile(queue / name, blog / name)
     shutil.copyfile(queue / "img" / post.image, blog / "notes" / "img" / post.image)
@@ -191,6 +203,8 @@ def main(argv=None):
         outcome = release(args.queue, args.blog, args.now or clock(PACIFIC), args.backfill)
     except ReleaseError as error:
         return _report_errors(error)
+    except CopyError as error:
+        return _report_copy_failure(error)
     _report(outcome)
     return 0
 
@@ -198,6 +212,11 @@ def main(argv=None):
 def _report_errors(error):
     print("\n".join(error.errors), file=sys.stderr)
     return 1
+
+
+def _report_copy_failure(error):
+    print(error, file=sys.stderr)
+    return 2
 
 
 def _arguments(argv):

@@ -1,5 +1,7 @@
+import errno
 import io
 import os
+import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -503,6 +505,39 @@ class ReleaseCliTest(unittest.TestCase):
                     outcome = _run_main(["--queue", str(queue), "--blog", str(blog), *extra_args])
 
                 self.assertEqual(outcome, expected)
+
+    def test_a_copy_failure_partway_exits_2_naming_the_post_and_the_reason_on_stderr(self):
+        river_files = ["notes/img/river.jpg", "posts/2026-12-07-a-river.txt"]
+        cases = (
+            ("post copy fails", "2026-12-07-b-heron.txt", river_files),
+            ("image copy fails", "heron.jpg", [*river_files, "posts/2026-12-07-b-heron.txt"]),
+        )
+        for label, failing_file, copied in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                queue, blog = Path(temp, "queue"), Path(temp, "blog")
+                _queue_with_post(queue, "2026-12-07-a-river.txt")
+                (queue / "posts" / "2026-12-07-b-heron.txt").write_bytes(TODAY_HERON_POST)
+                (queue / "img" / "heron.jpg").write_bytes(HERON_BYTES)
+                _empty_blog(blog)
+
+                with mock.patch("release.shutil.copyfile", _disk_full_when_writing(failing_file)):
+                    outcome = _run_main(["--queue", str(queue), "--blog", str(blog), "--now", "2026-12-07T06:17:00-08:00"])
+
+                self.assertEqual(
+                    (outcome, _blog_files(blog)),
+                    ((2, "", "posts/2026-12-07-b-heron.txt: copy failed: No space left on device\n"), copied),
+                )
+
+
+def _disk_full_when_writing(file_name):
+    real_copyfile = shutil.copyfile
+
+    def copyfile(source, target):
+        if Path(target).name == file_name:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return real_copyfile(source, target)
+
+    return copyfile
 
 
 if __name__ == "__main__":
