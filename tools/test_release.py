@@ -154,6 +154,11 @@ def _blog_image_dangling_symlink_named_by_a_post(blog, outside):
     (blog / "notes" / "img" / "x.jpg").symlink_to(outside.with_name("nowhere.jpg"))
 
 
+def _make_dirs(folder, names):
+    for name in names:
+        (folder / name).mkdir()
+
+
 def _blog_image_symlink_inside_notes_img(blog, outside):
     (blog / "notes" / "img" / "y.jpg").write_bytes(HAND_BUILT_BYTES)
     (blog / "notes" / "img" / "x.jpg").symlink_to("y.jpg")
@@ -515,6 +520,40 @@ class ReleaseTest(unittest.TestCase):
                 outcome = _outcome_or_errors(queue, blog, now)
 
                 self.assertEqual((outcome, _snapshot(Path(temp))), (expected, before))
+
+    def test_two_due_posts_naming_the_same_image_list_it_once_and_the_second_due_posts_blog_image_check_still_fires(self):
+        river, heron = "posts/2026-12-07-a-river.txt", "posts/2026-12-07-b-heron.txt"
+        heron_x, heron_y = TODAY_HERON_POST.replace(b"heron.jpg", b"x.jpg"), TODAY_HERON_POST.replace(b"heron.jpg", b"y.jpg")
+        cases = (
+            (
+                "two due posts share x.jpg",
+                heron_x,
+                (),
+                Released((river, heron), (), (), ("x.jpg",)),
+                {river: TODAY_X_POST, heron: heron_x, "notes/img/x.jpg": IMAGE_BYTES},
+            ),
+            (
+                "second due post's blog image a directory",
+                heron_y,
+                ("y.jpg",),
+                ("queue/posts/2026-12-07-b-heron.txt: image 'y.jpg' is not a regular file in notes/img",),
+                {},
+            ),
+        )
+        for label, heron_post, blog_image_dirs, expected, blog_after in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                queue, blog = Path(temp, "queue"), Path(temp, "blog")
+                _queue_with_post(queue, "2026-12-07-a-river.txt", TODAY_X_POST)
+                (queue / heron).write_bytes(heron_post)
+                (queue / "img" / "x.jpg").write_bytes(IMAGE_BYTES)
+                (queue / "img" / "y.jpg").write_bytes(HERON_BYTES)
+                _empty_blog(blog)
+                _make_dirs(blog / "notes" / "img", blog_image_dirs)
+                now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+                outcome = _outcome_or_errors(queue, blog, now)
+
+                self.assertEqual((outcome, _blog_contents(blog)), (expected, blog_after))
 
     def test_an_edited_released_post_is_updated_and_an_identical_one_is_listed_unchanged_and_not_rewritten(self):
         name = "posts/2026-12-07-a-river.txt"

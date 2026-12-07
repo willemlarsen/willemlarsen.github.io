@@ -238,7 +238,7 @@ def _released(changed, unchanged, held):
         released=_names(changed),
         unchanged=_names(unchanged),
         held=tuple((name, post.date) for name, post in held),
-        images=tuple(sorted(post.image for _, post in changed)),
+        images=tuple(sorted({post.image for _, post in changed})),
     )
 
 
