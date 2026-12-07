@@ -197,5 +197,16 @@ class SmokeFetchContractTest(unittest.TestCase):
                 self.assertEqual(not_live, (f"notes/{name}",))
 
 
+class SmokeFetchSchemeTest(unittest.TestCase):
+    def test_a_url_whose_scheme_is_not_http_or_https_raises_value_error_naming_it_and_is_never_opened(self):
+        for url in ("file:///etc/passwd", "ftp://willemlarsen.github.io/notes/index.html", "gopher-ish://notes"):
+            with self.subTest(url), mock.patch("urllib.request.urlopen") as urlopen:
+                with self.assertRaises(ValueError) as raised:
+                    smoke_module.fetch(url)
+
+                self.assertIn(url, str(raised.exception))
+                urlopen.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

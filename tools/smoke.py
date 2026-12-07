@@ -1,6 +1,7 @@
 import argparse
 import sys
 import time
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -13,12 +14,15 @@ from written import written_files, written_paths
 sleep = time.sleep
 FETCH_TIMEOUT_SECONDS = 20
 USER_AGENT = "publishing-desk-smoke"
+ALLOWED_SCHEMES = ("http", "https")
 
 
 def fetch(url):
+    if urllib.parse.urlsplit(url).scheme not in ALLOWED_SCHEMES:
+        raise ValueError(f"{url}: refusing to fetch, scheme is not http or https")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:  # nosec B310 - scheme checked above
             return response.status, response.read()
     except HTTPError as error:
         with error:
