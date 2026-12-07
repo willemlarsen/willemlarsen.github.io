@@ -1,5 +1,7 @@
+import re
 import unittest
 
+import push
 from push import PushResult, push_with_retry
 
 PUSH = ["git", "push"]
@@ -17,6 +19,23 @@ PERMISSION_DENIED = (
 PROTECTED_BRANCH = "remote: error: GH006: Protected branch update failed.\n ! [remote rejected] main -> main (protected branch hook declined)"
 REBASE_CONFLICT = "CONFLICT (content): Merge conflict in notes/index.html\nerror: could not apply 1a2b3c4"
 JITTER_DRAW = 0.5
+REJECTED_TAIL = "error: failed to push some refs to 'https://github.com/willemlarsen/willemlarsen.github.io.git'"
+RETRIED = {
+    "connection reset": RESET,
+    "timed out": TIMED_OUT,
+    "HTTP 502": "error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502",
+    "HTTP 503": "fatal: unable to access: The requested URL returned error: 503",
+    "fetch first": f" ! [rejected]        master -> master (fetch first)\n{REJECTED_TAIL}",
+    "non-fast-forward": f" ! [rejected]        master -> master (non-fast-forward)\n{REJECTED_TAIL}",
+}
+NOT_RETRIED = {
+    "permission denied": "git@github.com: Permission denied (publickey).",
+    "repository not found": "remote: Repository not found.\nfatal: repository not found",
+    "HTTP 403": "fatal: unable to access: The requested URL returned error: 403",
+    "protected branch": f"{PROTECTED_BRANCH}\n{REJECTED_TAIL}",
+    "unknown error": "some unknown error",
+}
+RETRIED_ONCE = [PUSH, *CHECK_REMOTE, ["sleep", 15.0], PULL_REBASE, PUSH]
 
 
 class _FakeGit:
@@ -39,6 +58,20 @@ class _FakeGit:
 
 def _random():
     return JITTER_DRAW
+
+
+def _patterns_matched(samples):
+    return {pattern for pattern in push.TRANSIENT_PATTERNS if any(re.search(pattern, s) for s in samples)}
+
+
+def _table_cases():
+    cases = {f"retried: {name}": ([(1, stderr), (0, "")], [], PushResult(True, 2, ""), RETRIED_ONCE)
+             for name, stderr in RETRIED.items()}
+    cases.update({f"not retried: {name}": ([(1, stderr), (0, "")], [], PushResult(False, 1, stderr), [PUSH])
+                  for name, stderr in NOT_RETRIED.items()})
+    cases["signal-killed pull --rebase stops the run"] = (
+        [(1, RESET), (0, "")], [(-9, "")], PushResult(False, 1, ""), [PUSH, *CHECK_REMOTE, ["sleep", 15.0], PULL_REBASE])
+    return cases
 
 
 class PushWithRetryTest(unittest.TestCase):
@@ -120,6 +153,25 @@ class PushWithRetryTest(unittest.TestCase):
                 result = push_with_retry(git.run, git.sleep, _random)
 
                 self.assertEqual((result, git.commands), (expected_result, expected_commands))
+
+
+class PushTransientTableTest(unittest.TestCase):
+    def test_only_stderr_matching_the_transient_pattern_table_is_retried_and_a_signal_killed_pull_rebase_stops_the_run(self):
+        cases = _table_cases()
+
+        outcomes = {}
+        for name, (push_outcomes, pull_outcomes, _, _) in cases.items():
+            git = _FakeGit(push_outcomes, pull_outcomes)
+            outcomes[name] = (push_with_retry(git.run, git.sleep, _random), git.commands)
+
+        for name, (_, _, expected_result, expected_commands) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(outcomes[name], (expected_result, expected_commands))
+        with self.subTest("every table pattern is a retried sample's, none a non-retried one's"):
+            self.assertEqual(
+                (type(push.TRANSIENT_PATTERNS), _patterns_matched(RETRIED.values()), _patterns_matched(NOT_RETRIED.values())),
+                (tuple, set(push.TRANSIENT_PATTERNS), set()),
+            )
 
 
 if __name__ == "__main__":

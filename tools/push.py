@@ -1,3 +1,7 @@
+import random as randomness
+import re
+import subprocess
+import time
 from dataclasses import dataclass
 
 PUSH = ["git", "push"]
@@ -5,7 +9,13 @@ PULL_REBASE = ["git", "pull", "--rebase"]
 FETCH = ["git", "fetch", "origin"]
 RETRIES = 3
 BASE_WAIT_SECONDS = 10
-TRANSIENT_MARKERS = ("Connection reset", "timed out")
+TRANSIENT_PATTERNS = (
+    r"Connection reset",
+    r"timed out",
+    r"The requested URL returned error: 5[0-9][0-9]",
+    r"[(]fetch first[)]",
+    r"non-fast-forward",
+)
 
 
 @dataclass(frozen=True)
@@ -15,12 +25,17 @@ class PushResult:
     last_error: str
 
 
+def run(cmd):
+    completed = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return completed.returncode, completed.stderr
+
+
 def backoff_seconds(retry, random):
     return BASE_WAIT_SECONDS * 2**retry + random() * BASE_WAIT_SECONDS
 
 
 def is_transient(stderr):
-    return any(marker in stderr for marker in TRANSIENT_MARKERS)
+    return any(re.search(pattern, stderr) for pattern in TRANSIENT_PATTERNS)
 
 
 def failed_transiently(code, stderr):
@@ -49,11 +64,15 @@ def remote_has_head(run, branch):
     return code == 0
 
 
-def push_with_retry(run, sleep, random, branch="master"):
+def retry_once(run, sleep, random, branch, attempts):
+    if remote_has_head(run, branch):
+        return PushResult(ok=True, attempts=attempts, last_error=""), False
+    sleep(backoff_seconds(attempts - 1, random))
+    return rebase_then_push(run, attempts)
+
+
+def push_with_retry(run=run, sleep=time.sleep, random=randomness.random, branch="master"):
     result, retryable = push_once(run, attempts=1)
     while retryable and result.attempts <= RETRIES:
-        if remote_has_head(run, branch):
-            return PushResult(ok=True, attempts=result.attempts, last_error="")
-        sleep(backoff_seconds(result.attempts - 1, random))
-        result, retryable = rebase_then_push(run, result.attempts)
+        result, retryable = retry_once(run, sleep, random, branch, result.attempts)
     return result
