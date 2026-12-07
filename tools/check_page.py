@@ -3,7 +3,7 @@ import sys
 from html.parser import HTMLParser
 from pathlib import Path
 
-from written import written_paths
+from written import written_files
 
 
 def _words(attributes, name):
@@ -119,7 +119,8 @@ def _page_problems(blog, path):
 
 
 def _written_page_problems(blog, wrote_text):
-    return [line for path in written_paths(wrote_text.splitlines()) for line in _page_problems(blog, path)]
+    written = written_files(wrote_text.splitlines(), blog)
+    return [*written.problems, *(line for path in written.paths for line in _page_problems(blog, path))]
 
 
 def main(argv=None):

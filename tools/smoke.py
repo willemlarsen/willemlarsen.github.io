@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.error import HTTPError
 
-from written import written_paths
+from written import written_files, written_paths
 
 sleep = time.sleep
 FETCH_TIMEOUT_SECONDS = 20
@@ -63,12 +63,13 @@ def smoke(wrote_lines, blog_root, base_url, *, fetch, polling):
 
 def main(argv=None):
     args = _arguments(argv)
-    wrote_lines = Path(args.wrote).read_text(encoding="utf-8").splitlines()
+    written = written_files(Path(args.wrote).read_text(encoding="utf-8").splitlines(), args.blog)
     polling = Polling(args.rounds, args.interval, sleep)
-    not_live = smoke(wrote_lines, args.blog, args.base_url, fetch=fetch, polling=polling)
-    for path in not_live:
-        print(f"{path}: not live after {args.rounds} rounds", file=sys.stderr)
-    return 1 if not_live else 0
+    not_live = polling.not_live_after_rounds(_Site(Path(args.blog), args.base_url, fetch), written.paths)
+    problems = [*written.problems, *(f"{path}: not live after {args.rounds} rounds" for path in not_live)]
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return 1 if problems else 0
 
 
 def _arguments(argv):
