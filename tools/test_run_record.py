@@ -34,7 +34,7 @@ class RunRecordContractTest(unittest.TestCase):
             (
                 "outcome oops",
                 RELEASED_RECORD | {"outcome": "oops"},
-                ['record.outcome: "oops" is not one of "released", "nothing due", "invalid queue", "invalid input", "copy failed"'],
+                ['record.outcome: "oops" is not one of "released", "nothing due", "invalid queue", "invalid input", "copy failed", "crashed"'],
             ),
             ("an extra field", RELEASED_RECORD | {"attempts": 2}, ['record: unexpected field "attempts"']),
             ("schema 2", RELEASED_RECORD | {"schema": 2}, ["record.schema: 2 is not 1"]),

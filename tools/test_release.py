@@ -887,5 +887,19 @@ class ReleaseNowTest(unittest.TestCase):
                 self.assertEqual(outcome, expected)
 
 
+class ReleaseCrashTest(unittest.TestCase):
+    def test_an_unexpected_exception_still_writes_a_crashed_run_record_that_validates_and_is_re_raised(self):
+        boom = RuntimeError("boom")
+        with tempfile.TemporaryDirectory() as temp:
+            record = Path(temp, "run.json")
+
+            with mock.patch("release.release", side_effect=boom), self.assertRaises(RuntimeError) as raised:
+                _recorded_run(record)
+
+            written = json.loads(record.read_text(encoding="utf-8"))
+        expected_record = _empty_record("crashed", ["RuntimeError: boom"])
+        self.assertEqual((raised.exception, written, record_problems(written)), (boom, expected_record, []))
+
+
 if __name__ == "__main__":
     unittest.main()

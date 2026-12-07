@@ -33,6 +33,17 @@ class CopyError(Exception):
     def __init__(self, path, reason):
         super().__init__(f"{path}: copy failed: {reason}")
 
+    @property
+    def errors(self):
+        return (str(self),)
+
+
+FAILURES = (
+    (InputError, "invalid input", 1),
+    (ReleaseError, "invalid queue", 1),
+    (CopyError, "copy failed", 2),
+)
+
 
 @dataclass(frozen=True)
 class Released:
@@ -239,7 +250,12 @@ def _copy_into(source, target):
 def main(argv=None):
     args = _arguments(argv)
     started = clock(PACIFIC)
-    code, record = _run(args, started)
+    try:
+        code, record = _run(args, started)
+    except Exception as error:
+        crashed = _record("crashed", NOTHING_RELEASED, [f"{type(error).__name__}: {error}"])
+        _write_record(args.record, crashed | _timing(started, clock(PACIFIC)))
+        raise
     _write_record(args.record, record | _timing(started, clock(PACIFIC)))
     return code
 
@@ -247,14 +263,16 @@ def main(argv=None):
 def _run(args, started):
     try:
         outcome = release(args.queue, args.blog, args.now or started, args.backfill)
-    except InputError as error:
-        return _report_errors(error), _record("invalid input", NOTHING_RELEASED, error.errors)
-    except ReleaseError as error:
-        return _report_errors(error), _record("invalid queue", NOTHING_RELEASED, error.errors)
-    except CopyError as error:
-        return _report_copy_failure(error), _record("copy failed", NOTHING_RELEASED, [str(error)])
+    except (ReleaseError, CopyError) as error:
+        return _failed(error)
     _report(outcome)
     return 0, _record(_success_name(outcome), outcome, [])
+
+
+def _failed(error):
+    outcome_name, code = next((name, code) for kind, name, code in FAILURES if isinstance(error, kind))
+    print("\n".join(error.errors), file=sys.stderr)
+    return code, _record(outcome_name, NOTHING_RELEASED, error.errors)
 
 
 def _success_name(outcome):
@@ -288,16 +306,6 @@ def _write_record(path, record):
         Path(path).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     except OSError as error:
         print(f"{path}: record not written: {error.strerror}", file=sys.stderr)
-
-
-def _report_errors(error):
-    print("\n".join(error.errors), file=sys.stderr)
-    return 1
-
-
-def _report_copy_failure(error):
-    print(error, file=sys.stderr)
-    return 2
 
 
 def _arguments(argv):
