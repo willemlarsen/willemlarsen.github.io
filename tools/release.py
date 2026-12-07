@@ -38,7 +38,11 @@ def release(queue_root, blog_root, now, backfill=False):
     queued = _read_queue(queue)
     due = _posts_where(queued, window.is_due)
     not_yet_due = _posts_where(queued, window.is_not_yet_due)
-    _raise_any(_image_problems(due, queue) + _shared_image_problems(due, not_yet_due))
+    _raise_any(
+        _image_problems(due, queue)
+        + _shared_image_problems(due, not_yet_due)
+        + _overwrite_problems(due, queue, blog)
+    )
     for name, post in due:
         _copy_post(name, post, queue, blog)
     return _released(due, _posts_where(queued, window.is_held))
@@ -109,6 +113,31 @@ def _shared_image_problems(due, not_yet_due):
         for name, post in due
         if post.image in future_images
     ]
+
+
+def _overwrite_problems(due, queue, blog):
+    named = _images_named_in(blog / "posts")
+    return [
+        f"queue/{name}: would overwrite notes/img/{post.image}"
+        for name, post in due
+        if post.image not in named
+        and _files_differ(queue / "img" / post.image, blog / "notes" / "img" / post.image)
+    ]
+
+
+def _images_named_in(posts):
+    return {post.image for post in map(_parsed_or_none, posts.glob("*.txt")) if post}
+
+
+def _parsed_or_none(path):
+    try:
+        return parse_post(path.read_bytes(), f"blog/posts/{path.name}")
+    except PostError:
+        return None
+
+
+def _files_differ(source, target):
+    return source.is_file() and target.is_file() and source.read_bytes() != target.read_bytes()
 
 
 def _is_file_inside(path, folder):

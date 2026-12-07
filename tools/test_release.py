@@ -55,6 +55,10 @@ TOMORROW_CRANE_POST = TOMORROW_POST.replace(b"heron-morning", b"crane-flight").r
 IMAGE_BYTES = b"\xff\xd8\xff\xd9"
 HERON_BYTES = b"\xff\xd8heron\xff\xd9"
 OTTER_BYTES = b"\xff\xd8otter\xff\xd9"
+HAND_BUILT_BYTES = b"\xff\xd8hand-built\xff\xd9"
+TODAY_X_POST = TODAY_POST.replace(b"river.jpg", b"x.jpg")
+RELEASED_X_POST = THIRTY_DAYS_AGO_POST.replace(b"otter.jpg", b"x.jpg")
+UNPARSEABLE_X_POST = RELEASED_X_POST.replace(b"date: 2026-11-07", b"date: 2026-11-7")
 
 
 def _queue_with_post(queue, file_name="river-crossing.txt", post=TODAY_POST):
@@ -79,6 +83,17 @@ def _files_holding(blog, secrets):
 
 def _holds_any(content, secrets):
     return any(secret in content for secret in secrets)
+
+
+def _blog_contents(blog):
+    return {name: (blog / name).read_bytes() for name in _blog_files(blog)}
+
+
+def _released_or_errors(queue, blog, now):
+    try:
+        return release(queue, blog, now).released
+    except ReleaseError as error:
+        return error.errors
 
 
 class ReleaseTest(unittest.TestCase):
@@ -346,6 +361,39 @@ class ReleaseTest(unittest.TestCase):
                 ("queue/posts/2026-12-07-a-river.txt: image 'x.jpg' is also used by a post not yet due",),
             )
             self.assertEqual(_blog_files(blog), [])
+
+    def test_a_different_blog_image_is_overwritten_only_when_a_blog_post_names_it(self):
+        would_overwrite = ("queue/posts/2026-12-07-a-river.txt: would overwrite notes/img/x.jpg",)
+        released = ("posts/2026-12-07-a-river.txt",)
+        hand_built = {"notes/img/x.jpg": HAND_BUILT_BYTES}
+        named = {**hand_built, "posts/2026-11-07-otter.txt": RELEASED_X_POST}
+        unparseable = {**hand_built, "posts/2026-11-07-otter.txt": UNPARSEABLE_X_POST}
+        identical = {"notes/img/x.jpg": IMAGE_BYTES}
+        cases = (
+            ("hand-built image", hand_built, would_overwrite, hand_built),
+            (
+                "image named by a released post",
+                named,
+                released,
+                {**named, "notes/img/x.jpg": IMAGE_BYTES, "posts/2026-12-07-a-river.txt": TODAY_X_POST},
+            ),
+            ("unparseable blog post names nothing", unparseable, would_overwrite, unparseable),
+            ("identical image", identical, released, {**identical, "posts/2026-12-07-a-river.txt": TODAY_X_POST}),
+        )
+        for label, blog_before, expected, blog_after in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                queue, blog = Path(temp, "queue"), Path(temp, "blog")
+                _queue_with_post(queue, "2026-12-07-a-river.txt", TODAY_X_POST)
+                (queue / "img" / "x.jpg").write_bytes(IMAGE_BYTES)
+                _empty_blog(blog)
+                for name, content in blog_before.items():
+                    (blog / name).write_bytes(content)
+                now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+                outcome = _released_or_errors(queue, blog, now)
+
+                self.assertEqual(outcome, expected)
+                self.assertEqual(_blog_contents(blog), blog_after)
 
 
 if __name__ == "__main__":
