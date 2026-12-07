@@ -19,10 +19,10 @@ TODAY_POST = (
 IMAGE_BYTES = b"\xff\xd8\xff\xd9"
 
 
-def _queue_with_post(queue):
+def _queue_with_post(queue, file_name="river-crossing.txt"):
     (queue / "posts").mkdir(parents=True)
     (queue / "img").mkdir()
-    (queue / "posts" / "river-crossing.txt").write_bytes(TODAY_POST)
+    (queue / "posts" / file_name).write_bytes(TODAY_POST)
     (queue / "img" / "river.jpg").write_bytes(IMAGE_BYTES)
 
 
@@ -52,6 +52,18 @@ class ReleaseTest(unittest.TestCase):
             )
             self.assertEqual((blog / "posts" / "river-crossing.txt").read_bytes(), TODAY_POST)
             self.assertEqual((blog / "notes" / "img" / "river.jpg").read_bytes(), IMAGE_BYTES)
+
+    def test_nothing_is_due_before_0600_pacific_on_its_date(self):
+        with tempfile.TemporaryDirectory() as temp:
+            queue, blog = Path(temp, "queue"), Path(temp, "blog")
+            _queue_with_post(queue, "2026-12-07-river.txt")
+            _empty_blog(blog)
+            now = datetime(2026, 12, 7, 5, 17, tzinfo=PACIFIC)
+
+            released = release(queue, blog, now)
+
+            self.assertEqual(released, Released(released=(), unchanged=(), held=(), images=()))
+            self.assertEqual(sorted(p.name for p in blog.rglob("*") if p.is_file()), [])
 
 
 if __name__ == "__main__":
