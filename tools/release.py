@@ -62,6 +62,7 @@ def _read_queue(queue):
     queued, problems = [], []
     for path in sorted((queue / "posts").glob("*.txt")):
         _parse_into(path, queued, problems)
+    problems += _duplicate_slugs(queued)
     if problems:
         raise ReleaseError(problems)
     return queued
@@ -73,6 +74,15 @@ def _parse_into(path, queued, problems):
         queued.append((name, parse_post(path.read_bytes(), f"queue/{name}")))
     except PostError as error:
         problems.append(str(error))
+
+
+def _duplicate_slugs(queued):
+    owners, problems = {}, []
+    for name, post in queued:
+        owner = owners.setdefault(post.slug, name)
+        if owner != name:
+            problems.append(f"queue/{owner}: slug '{post.slug}' also used by queue/{name}")
+    return problems
 
 
 def _posts_where(queued, keep):

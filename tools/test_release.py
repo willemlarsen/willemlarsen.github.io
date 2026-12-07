@@ -37,6 +37,17 @@ THIRTY_DAYS_AGO_POST = (
     "Held back.\n"
 ).encode()
 THREE_DAYS_AGO_POST = THIRTY_DAYS_AGO_POST.replace(b"date: 2026-11-07", b"date: 2026-12-04")
+TOMORROW_TITLE_SLUG_CLASH_POST = (
+    "title: River Crossing\n"
+    "date: 2026-12-08\n"
+    "image: heron.jpg\n"
+    "alt: A heron standing in reeds\n"
+    "\n"
+    "Same slug from the title.\n"
+).encode()
+CRANE_BAD_DATE_POST = TOMORROW_POST.replace(b"date: 2026-12-08", b"date: 2026-12-9").replace(
+    b"heron-morning", b"crane-flight"
+)
 IMAGE_BYTES = b"\xff\xd8\xff\xd9"
 HERON_BYTES = b"\xff\xd8heron\xff\xd9"
 OTTER_BYTES = b"\xff\xd8otter\xff\xd9"
@@ -256,6 +267,37 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(released.released, ("posts/river-crossing.txt",))
             self.assertEqual(_blog_files(blog), ["notes/img/river.jpg", "posts/river-crossing.txt"])
             self.assertEqual(_files_holding(blog, [b"Half Wr", b"someday", b"not a post"]), [])
+
+    def test_duplicate_slugs_anywhere_in_the_queue_raise_release_error_naming_both_and_copy_nothing(self):
+        clash = (
+            "queue/posts/2026-12-07-a-river.txt: slug 'river-crossing'"
+            " also used by queue/posts/2026-12-08-b-river.txt"
+        )
+        bad_date = "queue/posts/2026-12-09-crane.txt: invalid date '2026-12-9'"
+        cases = (
+            ("one clash", {}, (clash,)),
+            (
+                "clash and a later parse problem",
+                {"2026-12-09-crane.txt": CRANE_BAD_DATE_POST},
+                (clash, bad_date),
+            ),
+        )
+        for label, extra_posts, expected in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                queue, blog = Path(temp, "queue"), Path(temp, "blog")
+                _queue_with_post(queue, "2026-12-07-a-river.txt")
+                (queue / "posts" / "2026-12-08-b-river.txt").write_bytes(TOMORROW_TITLE_SLUG_CLASH_POST)
+                (queue / "img" / "heron.jpg").write_bytes(HERON_BYTES)
+                for file_name, post in extra_posts.items():
+                    (queue / "posts" / file_name).write_bytes(post)
+                _empty_blog(blog)
+                now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+                with self.assertRaises(ReleaseError) as raised:
+                    release(queue, blog, now)
+
+                self.assertEqual(raised.exception.errors, expected)
+                self.assertEqual(_blog_files(blog), [])
 
 
 if __name__ == "__main__":
