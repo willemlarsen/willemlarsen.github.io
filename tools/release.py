@@ -307,7 +307,10 @@ def _arguments(argv):
     parser.add_argument("--now", type=datetime.fromisoformat)
     parser.add_argument("--backfill", action="store_true")
     parser.add_argument("--record")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.now is not None and args.now.utcoffset() is None:
+        parser.error("argument --now: must include a UTC offset, e.g. 2026-12-07T06:17:00-08:00")
+    return args
 
 
 class _ArgumentParser(argparse.ArgumentParser):

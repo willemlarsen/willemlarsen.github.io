@@ -848,5 +848,44 @@ class ReleaseInputTest(unittest.TestCase):
                 self.assertEqual(outcome, expected)
 
 
+NO_OFFSET = "argument --now: must include a UTC offset, e.g. 2026-12-07T06:17:00-08:00"
+RIVER_RELEASED = ["notes/img/river.jpg", "posts/2026-12-07-a-river.txt"]
+
+
+def _now_run(temp, now):
+    queue, blog, record = Path(temp, "queue"), Path(temp, "blog"), Path(temp, "run.json")
+    _queue_with_post(queue, "2026-12-07-a-river.txt")
+    _empty_blog(blog)
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = _exit_code_of(["--queue", str(queue), "--blog", str(blog), "--now", now, "--record", str(record)])
+    written = json.loads(record.read_text(encoding="utf-8"))["outcome"] if record.is_file() else None
+    return code, out.getvalue(), _usage_message(err.getvalue()), written, _blog_files(blog)
+
+
+def _usage_message(stderr):
+    return stderr.startswith("usage:"), stderr.rpartition("error: ")[2]
+
+
+class ReleaseNowTest(unittest.TestCase):
+    def test_a_now_without_a_utc_offset_is_a_usage_error_with_no_record_and_z_or_an_offset_is_accepted(self):
+        released = (0, "released posts/2026-12-07-a-river.txt\n", (False, ""), "released", RIVER_RELEASED)
+        cases = (
+            (
+                "no offset: usage error, no record, nothing copied",
+                "2026-12-07T06:17:00",
+                (1, "", (True, f"{NO_OFFSET}\n"), None, []),
+            ),
+            ("Z is UTC: 14:17Z is 06:17 Pacific", "2026-12-07T14:17:00Z", released),
+            ("Z is UTC: 13:17Z is 05:17 Pacific", "2026-12-07T13:17:00Z", (0, "nothing due\n", (False, ""), "nothing due", [])),
+            ("-08:00 accepted", "2026-12-07T06:17:00-08:00", released),
+        )
+        for label, now, expected in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                outcome = _now_run(temp, now)
+
+                self.assertEqual(outcome, expected)
+
+
 if __name__ == "__main__":
     unittest.main()
