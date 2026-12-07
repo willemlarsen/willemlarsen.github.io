@@ -37,6 +37,7 @@ def release(queue_root, blog_root, now, backfill=False):
     window = CatchUpWindow.ending(pacific_now.date(), backfill)
     queued = _read_queue(queue)
     due = _posts_where(queued, window.is_due)
+    _raise_any(_image_problems(due, queue))
     for name, post in due:
         _copy_post(name, post, queue, blog)
     return _released(due, _posts_where(queued, window.is_held))
@@ -62,10 +63,13 @@ def _read_queue(queue):
     queued, problems = [], []
     for path in sorted((queue / "posts").glob("*.txt")):
         _parse_into(path, queued, problems)
-    problems += _duplicate_slugs(queued)
+    _raise_any(problems + _duplicate_slugs(queued))
+    return queued
+
+
+def _raise_any(problems):
     if problems:
         raise ReleaseError(problems)
-    return queued
 
 
 def _parse_into(path, queued, problems):
@@ -83,6 +87,20 @@ def _duplicate_slugs(queued):
         if owner != name:
             problems.append(f"queue/{owner}: slug '{post.slug}' also used by queue/{name}")
     return problems
+
+
+def _image_problems(due, queue):
+    folder = (queue / "img").resolve()
+    return [
+        f"queue/{name}: image '{post.image}' is not a file in queue/img"
+        for name, post in due
+        if not _is_file_inside(folder / post.image, folder)
+    ]
+
+
+def _is_file_inside(path, folder):
+    real = path.resolve()
+    return real.is_relative_to(folder) and real.is_file()
 
 
 def _posts_where(queued, keep):

@@ -48,6 +48,10 @@ TOMORROW_TITLE_SLUG_CLASH_POST = (
 CRANE_BAD_DATE_POST = TOMORROW_POST.replace(b"date: 2026-12-08", b"date: 2026-12-9").replace(
     b"heron-morning", b"crane-flight"
 )
+TODAY_HERON_POST = TOMORROW_POST.replace(b"date: 2026-12-08", b"date: 2026-12-07")
+TOMORROW_CRANE_POST = TOMORROW_POST.replace(b"heron-morning", b"crane-flight").replace(
+    b"heron.jpg", b"crane.jpg"
+)
 IMAGE_BYTES = b"\xff\xd8\xff\xd9"
 HERON_BYTES = b"\xff\xd8heron\xff\xd9"
 OTTER_BYTES = b"\xff\xd8otter\xff\xd9"
@@ -297,6 +301,31 @@ class ReleaseTest(unittest.TestCase):
                     release(queue, blog, now)
 
                 self.assertEqual(raised.exception.errors, expected)
+                self.assertEqual(_blog_files(blog), [])
+
+    def test_a_due_post_whose_image_is_not_a_file_in_queue_img_raises_release_error_and_copies_nothing(self):
+        not_a_file = ("queue/posts/2026-12-07-b-heron.txt: image 'heron.jpg' is not a file in queue/img",)
+        cases = (
+            ("missing", lambda image, outside: None),
+            ("symlink outside queue/img", lambda image, outside: image.symlink_to(outside)),
+            ("directory", lambda image, outside: image.mkdir()),
+        )
+        for label, make_image in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                queue, blog = Path(temp, "queue"), Path(temp, "blog")
+                _queue_with_post(queue, "2026-12-07-a-river.txt")
+                (queue / "posts" / "2026-12-07-b-heron.txt").write_bytes(TODAY_HERON_POST)
+                (queue / "posts" / "2026-12-08-c-crane.txt").write_bytes(TOMORROW_CRANE_POST)
+                outside = Path(temp, "outside.jpg")
+                outside.write_bytes(HERON_BYTES)
+                make_image(queue / "img" / "heron.jpg", outside)
+                _empty_blog(blog)
+                now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+                with self.assertRaises(ReleaseError) as raised:
+                    release(queue, blog, now)
+
+                self.assertEqual(raised.exception.errors, not_a_file)
                 self.assertEqual(_blog_files(blog), [])
 
 
