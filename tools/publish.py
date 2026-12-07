@@ -10,7 +10,7 @@ from html import escape
 from pathlib import Path
 
 BLANK_LINES = re.compile(r"\n(?:[ \t]*\n)+")
-PAIRED_ASTERISKS = re.compile(r"\*([^*]+)\*")
+PAIRED_ASTERISKS = re.compile(r"\*([^*\n]+)\*")
 HEADER_LINE = re.compile(r"([a-z]+):[ \t]*(.*)")
 ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")

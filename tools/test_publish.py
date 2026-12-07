@@ -295,6 +295,41 @@ class RenderNoteTest(unittest.TestCase):
             with self.subTest(paragraph=paragraph):
                 self.assertIn(f"  <p>{expected}</p>\n", page)
 
+    def test_unpaired_empty_or_line_spanning_asterisks_stay_literal_and_the_description_and_index_summary_keep_them_as_written(self):
+        for case, render, expected in LITERAL_ASTERISK_CASES:
+            with self.subTest(case=case):
+
+                output = render()
+
+                self.assertIn(expected, output)
+
+
+def _note_with_body_paragraph(paragraph):
+    post = _index_post(date(2026, 12, 7), paragraph="Opening paragraph.")
+    return render_note(replace(post, paragraphs=(post.paragraphs[0], paragraph)), (800, 600))
+
+
+def _note_opening_with(paragraph):
+    return render_note(_index_post(date(2026, 12, 7), paragraph=paragraph), (800, 600))
+
+
+def _index_listing(paragraph):
+    return upsert_index(SMALL_INDEX, _index_post(date(2026, 12, 7), paragraph=paragraph))
+
+
+LITERAL_ASTERISK_CASES = (
+    ("lone asterisk", lambda: _note_with_body_paragraph("5 * 3 is fifteen"), "  <p>5 * 3 is fifteen</p>\n"),
+    ("empty pair", lambda: _note_with_body_paragraph("a ** b"), "  <p>a ** b</p>\n"),
+    ("asterisk run", lambda: _note_with_body_paragraph("a *** b"), "  <p>a *** b</p>\n"),
+    ("pair across a line break", lambda: _note_with_body_paragraph("*one\ntwo*"), "  <p>*one<br>two*</p>\n"),
+    (
+        "meta description",
+        lambda: _note_opening_with("*your* trust"),
+        '<meta name="description" content="*your* trust">',
+    ),
+    ("index summary", lambda: _index_listing("*your* trust"), "<span>December 7, 2026 · *your* trust</span>"),
+)
+
 
 STRONG_CASES = (
     (
