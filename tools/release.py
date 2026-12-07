@@ -1,4 +1,5 @@
 import argparse
+import json
 import shutil
 import sys
 from dataclasses import dataclass
@@ -37,11 +38,14 @@ class Released:
     images: tuple[str, ...]
 
 
+NOTHING_RELEASED = Released(released=(), unchanged=(), held=(), images=())
+
+
 def release(queue_root, blog_root, now, backfill=False):
     queue, blog = Path(queue_root), Path(blog_root)
     pacific_now = now.astimezone(PACIFIC)
     if pacific_now.time() < RELEASE_TIME:
-        return Released(released=(), unchanged=(), held=(), images=())
+        return NOTHING_RELEASED
     window = CatchUpWindow.ending(pacific_now.date(), backfill)
     queued = _read_queue(queue)
     due = _posts_where(queued, window.is_due)
@@ -199,14 +203,54 @@ def _copy_post(name, post, queue, blog):
 
 def main(argv=None):
     args = _arguments(argv)
+    started = clock(PACIFIC)
+    code, record = _run(args, started)
+    _write_record(args.record, record | _timing(started, clock(PACIFIC)))
+    return code
+
+
+def _run(args, started):
     try:
-        outcome = release(args.queue, args.blog, args.now or clock(PACIFIC), args.backfill)
+        outcome = release(args.queue, args.blog, args.now or started, args.backfill)
     except ReleaseError as error:
-        return _report_errors(error)
+        return _report_errors(error), _record("invalid queue", NOTHING_RELEASED, error.errors)
     except CopyError as error:
-        return _report_copy_failure(error)
+        return _report_copy_failure(error), _record("copy failed", NOTHING_RELEASED, [str(error)])
     _report(outcome)
-    return 0
+    return 0, _record(_success_name(outcome), outcome, [])
+
+
+def _success_name(outcome):
+    return "released" if outcome.released else "nothing due"
+
+
+def _record(outcome_name, outcome, errors):
+    return {
+        "schema": 1,
+        "outcome": outcome_name,
+        "released": list(outcome.released),
+        "unchanged": list(outcome.unchanged),
+        "held": [{"path": name, "date": day.isoformat()} for name, day in outcome.held],
+        "images": list(outcome.images),
+        "errors": list(errors),
+    }
+
+
+def _timing(started, finished):
+    return {
+        "started": started.isoformat(),
+        "finished": finished.isoformat(),
+        "duration_seconds": (finished - started).total_seconds(),
+    }
+
+
+def _write_record(path, record):
+    if path is None:
+        return
+    try:
+        Path(path).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    except OSError as error:
+        print(f"{path}: record not written: {error.strerror}", file=sys.stderr)
 
 
 def _report_errors(error):
@@ -225,6 +269,7 @@ def _arguments(argv):
     parser.add_argument("--blog", required=True)
     parser.add_argument("--now", type=datetime.fromisoformat)
     parser.add_argument("--backfill", action="store_true")
+    parser.add_argument("--record")
     return parser.parse_args(argv)
 
 

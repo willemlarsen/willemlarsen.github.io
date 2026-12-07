@@ -1,5 +1,6 @@
 import errno
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -673,6 +674,83 @@ class ReleaseContractTest(unittest.TestCase):
                 ],
                 [(1, True, True)] * 3,
             )
+
+
+RECORD_TIMING = {
+    "started": "2026-12-07T06:17:00-08:00",
+    "finished": "2026-12-07T06:17:02.500000-08:00",
+    "duration_seconds": 2.5,
+}
+RELEASED_RECORD = {
+    "schema": 1,
+    "outcome": "released",
+    "released": ["posts/2026-12-06-a-river.txt", "posts/2026-12-07-b-heron.txt"],
+    "unchanged": ["posts/2026-12-07-c-crane.txt", "posts/2026-12-07-d-elk.txt"],
+    "held": [
+        {"path": "posts/2026-11-07-otter.txt", "date": "2026-11-07"},
+        {"path": "posts/2026-11-08-wren.txt", "date": "2026-11-08"},
+    ],
+    "images": ["a.jpg", "z.jpg"],
+    "errors": [],
+    **RECORD_TIMING,
+}
+INVALID_QUEUE_LINE = "queue/posts/2026-12-09-crane.txt: invalid date '2026-12-9'"
+COPY_FAILED_LINE = "posts/2026-12-07-b-heron.txt: copy failed: No space left on device"
+
+
+def _empty_record(outcome, errors):
+    lists = {"released": [], "unchanged": [], "held": [], "images": []}
+    return {"schema": 1, "outcome": outcome, **lists, "errors": errors, **RECORD_TIMING}
+
+
+def _ticking_clock(*readings):
+    times = iter(datetime.fromisoformat(reading) for reading in readings)
+    return lambda tz: next(times).astimezone(tz)
+
+
+def _recorded_run(record, now="2026-12-07T06:17:00-08:00", **cli_options):
+    with mock.patch("release.clock", _ticking_clock(RECORD_TIMING["started"], RECORD_TIMING["finished"])):
+        outcome = _contract_cli(["--now", now, "--record", str(record)], **cli_options)
+    return outcome, json.loads(record.read_text(encoding="utf-8")) if record.is_file() else None
+
+
+class ReleaseRecordTest(unittest.TestCase):
+    def test_record_path_gets_a_json_run_record_every_run_and_never_changes_the_exit_code(self):
+        cases = (
+            ("released", "run.json", {}, ((0, CONTRACT_STDOUT, ""), RELEASED_RECORD)),
+            (
+                "nothing due before 06:00",
+                "run.json",
+                {"now": "2026-12-07T05:17:00-08:00"},
+                ((0, "nothing due\n", ""), _empty_record("nothing due", [])),
+            ),
+            (
+                "invalid queue, exit 1",
+                "run.json",
+                {"add_to_queue": CRANE_BAD_DATE_POST},
+                ((1, "", f"{INVALID_QUEUE_LINE}\n"), _empty_record("invalid queue", [INVALID_QUEUE_LINE])),
+            ),
+            (
+                "copy failed, exit 2",
+                "run.json",
+                {"copyfile": _disk_full_when_writing("a.jpg")},
+                ((2, "", f"{COPY_FAILED_LINE}\n"), _empty_record("copy failed", [COPY_FAILED_LINE])),
+            ),
+            (
+                "record path is a directory: not written, exit 0 kept",
+                ".",
+                {},
+                ((0, CONTRACT_STDOUT, "{record}: record not written: Is a directory\n"), None),
+            ),
+        )
+        for label, record_name, cli_options, expected in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                record = Path(temp, record_name)
+
+                outcome = _recorded_run(record, **cli_options)
+
+                (code, stdout, stderr), contents = expected
+                self.assertEqual(outcome, ((code, stdout, stderr.format(record=record)), contents))
 
 
 if __name__ == "__main__":
