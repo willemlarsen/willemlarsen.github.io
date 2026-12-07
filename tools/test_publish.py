@@ -285,6 +285,25 @@ class RenderNoteTest(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, page)
 
+    def test_a_paired_asterisk_phrase_in_a_body_paragraph_renders_as_strong_with_its_text_still_escaped(self):
+        for paragraph, expected in STRONG_CASES:
+            post = _index_post(date(2026, 12, 7), paragraph="Opening paragraph.")
+            post = replace(post, paragraphs=(post.paragraphs[0], paragraph))
+
+            page = render_note(post, (800, 600))
+
+            with self.subTest(paragraph=paragraph):
+                self.assertIn(f"  <p>{expected}</p>\n", page)
+
+
+STRONG_CASES = (
+    (
+        "there is no metric more important than *your* growing sense",
+        "there is no metric more important than <strong>your</strong> growing sense",
+    ),
+    ("*rivers* carve and *roads* follow", "<strong>rivers</strong> carve and <strong>roads</strong> follow"),
+    ("both *a & b* and <c>", "both <strong>a &amp; b</strong> and &lt;c&gt;"),
+)
 
 REAL_INDEX = Path(__file__).parent.parent / "notes" / "index.html"
 SHORT_PARAGRAPH = "Short note,\nsecond line."

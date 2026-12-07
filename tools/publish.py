@@ -10,6 +10,7 @@ from html import escape
 from pathlib import Path
 
 BLANK_LINES = re.compile(r"\n(?:[ \t]*\n)+")
+PAIRED_ASTERISKS = re.compile(r"\*([^*]+)\*")
 HEADER_LINE = re.compile(r"([a-z]+):[ \t]*(.*)")
 ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
@@ -251,12 +252,16 @@ def _one_line(paragraph):
     return paragraph.replace("\n", " ")
 
 
-def _with_breaks(paragraph):
-    return escape(paragraph).replace("\n", "<br>")
+def _paragraph_html(paragraph):
+    return _bold_phrases(escape(paragraph)).replace("\n", "<br>")
+
+
+def _bold_phrases(escaped_text):
+    return PAIRED_ASTERISKS.sub(r"<strong>\1</strong>", escaped_text)
 
 
 def _paragraph_lines(paragraphs):
-    return "\n".join(f"  <p>{_with_breaks(paragraph)}</p>" for paragraph in paragraphs)
+    return "\n".join(f"  <p>{_paragraph_html(paragraph)}</p>" for paragraph in paragraphs)
 
 
 def upsert_index(index_html, post):
