@@ -43,9 +43,10 @@ def release(queue_root, blog_root, now, backfill=False):
         + _shared_image_problems(due, not_yet_due)
         + _overwrite_problems(due, queue, blog)
     )
-    for name, post in due:
+    changed, unchanged = _split_by_change(due, queue, blog)
+    for name, post in changed:
         _copy_post(name, post, queue, blog)
-    return _released(due, _posts_where(queued, window.is_held))
+    return _released(changed, unchanged, _posts_where(queued, window.is_held))
 
 
 @dataclass(frozen=True)
@@ -149,13 +150,31 @@ def _posts_where(queued, keep):
     return [(name, post) for name, post in queued if keep(post)]
 
 
-def _released(due, held):
+def _split_by_change(due, queue, blog):
+    unchanged = [entry for entry in due if _is_unchanged(*entry, queue, blog)]
+    return _without(due, unchanged), unchanged
+
+
+def _without(entries, removed):
+    return [entry for entry in entries if entry not in removed]
+
+
+def _is_unchanged(name, post, queue, blog):
+    pairs = ((queue / name, blog / name), (queue / "img" / post.image, blog / "notes" / "img" / post.image))
+    return all(target.is_file() and not _files_differ(source, target) for source, target in pairs)
+
+
+def _released(changed, unchanged, held):
     return Released(
-        released=tuple(name for name, _ in due),
-        unchanged=(),
+        released=_names(changed),
+        unchanged=_names(unchanged),
         held=tuple((name, post.date) for name, post in held),
-        images=tuple(post.image for _, post in due),
+        images=tuple(post.image for _, post in changed),
     )
+
+
+def _names(entries):
+    return tuple(name for name, _ in entries)
 
 
 def _copy_post(name, post, queue, blog):

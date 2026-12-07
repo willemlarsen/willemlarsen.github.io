@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from datetime import date, datetime, timezone
@@ -58,6 +59,7 @@ OTTER_BYTES = b"\xff\xd8otter\xff\xd9"
 HAND_BUILT_BYTES = b"\xff\xd8hand-built\xff\xd9"
 TODAY_X_POST = TODAY_POST.replace(b"river.jpg", b"x.jpg")
 RELEASED_X_POST = THIRTY_DAYS_AGO_POST.replace(b"otter.jpg", b"x.jpg")
+EDITED_X_POST = TODAY_X_POST.replace(b"First paragraph.", b"First draft.")
 UNPARSEABLE_X_POST = RELEASED_X_POST.replace(b"date: 2026-11-07", b"date: 2026-11-7")
 
 
@@ -87,6 +89,16 @@ def _holds_any(content, secrets):
 
 def _blog_contents(blog):
     return {name: (blog / name).read_bytes() for name in _blog_files(blog)}
+
+
+def _write_dated(files, mtime_ns):
+    for path, content in files:
+        path.write_bytes(content)
+        os.utime(path, ns=(mtime_ns, mtime_ns))
+
+
+def _still_dated(paths, mtime_ns):
+    return tuple(path.stat().st_mtime_ns == mtime_ns for path in paths)
 
 
 def _released_or_errors(queue, blog, now):
@@ -394,6 +406,29 @@ class ReleaseTest(unittest.TestCase):
 
                 self.assertEqual(outcome, expected)
                 self.assertEqual(_blog_contents(blog), blog_after)
+
+    def test_an_edited_released_post_is_updated_and_an_identical_one_is_listed_unchanged_and_not_rewritten(self):
+        name = "posts/2026-12-07-a-river.txt"
+        old_ns = 1_000_000_000 * 10**9
+        cases = (
+            ("identical", TODAY_X_POST, IMAGE_BYTES, Released((), (name,), (), ()), (True, True)),
+            ("edited", EDITED_X_POST, HAND_BUILT_BYTES, Released((name,), (), (), ("x.jpg",)), (False, False)),
+        )
+        for label, blog_post, blog_image, expected, expected_kept in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                queue, blog = Path(temp, "queue"), Path(temp, "blog")
+                _queue_with_post(queue, "2026-12-07-a-river.txt", TODAY_X_POST)
+                (queue / "img" / "x.jpg").write_bytes(IMAGE_BYTES)
+                _empty_blog(blog)
+                targets = (blog / name, blog / "notes" / "img" / "x.jpg")
+                _write_dated(zip(targets, (blog_post, blog_image)), old_ns)
+                now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+                released = release(queue, blog, now)
+
+                self.assertEqual(released, expected)
+                self.assertEqual(_blog_contents(blog), {name: TODAY_X_POST, "notes/img/x.jpg": IMAGE_BYTES})
+                self.assertEqual(_still_dated(targets, old_ns), expected_kept)
 
 
 if __name__ == "__main__":
