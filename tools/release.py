@@ -69,6 +69,7 @@ def release(queue_root, blog_root, now, backfill=False):
     _raise_any(
         _image_problems(due, queue)
         + _shared_image_problems(due, not_yet_due)
+        + _blog_image_problems(due, blog)
         + _overwrite_problems(due, queue, blog)
     )
     changed, unchanged = _split_by_change(due, queue, blog)
@@ -168,6 +169,18 @@ def _shared_image_problems(due, not_yet_due):
     ]
 
 
+def _blog_image_problems(due, blog):
+    return [
+        f"queue/{name}: image '{post.image}' is not a regular file in notes/img"
+        for name, post in due
+        if _is_occupied_by_non_regular_file(blog / "notes" / "img" / post.image)
+    ]
+
+
+def _is_occupied_by_non_regular_file(path):
+    return (path.is_symlink() or path.exists()) and not _is_regular(path)
+
+
 def _overwrite_problems(due, queue, blog):
     named = _images_named_in(blog / "posts")
     return [
@@ -190,7 +203,11 @@ def _parsed_or_none(path):
 
 
 def _files_differ(source, target):
-    return source.is_file() and target.is_file() and source.read_bytes() != target.read_bytes()
+    return source.is_file() and _is_regular(target) and source.read_bytes() != target.read_bytes()
+
+
+def _is_regular(path):
+    return path.is_file() and not path.is_symlink()
 
 
 def _is_file_inside(path, folder):

@@ -125,6 +125,40 @@ def _outcome_or_errors(queue, blog, now):
         return error.errors
 
 
+def _snapshot(root):
+    return {path.relative_to(root).as_posix(): _entry(path) for path in root.rglob("*")}
+
+
+def _entry(path):
+    if path.is_symlink():
+        return ("symlink", os.readlink(path))
+    return "directory" if path.is_dir() else path.read_bytes()
+
+
+def _hand_built_blog_image(blog, outside):
+    (blog / "notes" / "img" / "x.jpg").write_bytes(HAND_BUILT_BYTES)
+
+
+def _blog_image_directory_named_by_a_post(blog, outside):
+    (blog / "posts" / "2026-11-07-otter.txt").write_bytes(RELEASED_X_POST)
+    (blog / "notes" / "img" / "x.jpg").mkdir()
+
+
+def _blog_image_symlink_outside_named_by_a_post(blog, outside):
+    (blog / "posts" / "2026-11-07-otter.txt").write_bytes(RELEASED_X_POST)
+    (blog / "notes" / "img" / "x.jpg").symlink_to(outside)
+
+
+def _blog_image_dangling_symlink_named_by_a_post(blog, outside):
+    (blog / "posts" / "2026-11-07-otter.txt").write_bytes(RELEASED_X_POST)
+    (blog / "notes" / "img" / "x.jpg").symlink_to(outside.with_name("nowhere.jpg"))
+
+
+def _blog_image_symlink_inside_notes_img(blog, outside):
+    (blog / "notes" / "img" / "y.jpg").write_bytes(HAND_BUILT_BYTES)
+    (blog / "notes" / "img" / "x.jpg").symlink_to("y.jpg")
+
+
 class ReleaseTest(unittest.TestCase):
     def test_a_valid_post_dated_today_is_copied_with_its_image_at_0617_pacific(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -456,6 +490,31 @@ class ReleaseTest(unittest.TestCase):
 
                 self.assertEqual(outcome, expected)
                 self.assertEqual(_blog_contents(blog), blog_after)
+
+    def test_a_missing_queue_image_keeps_the_not_a_file_line_and_a_blog_image_that_is_a_directory_or_symlink_is_refused_before_any_write(self):
+        not_in_queue = ("queue/posts/2026-12-07-a-river.txt: image 'x.jpg' is not a file in queue/img",)
+        not_regular = ("queue/posts/2026-12-07-a-river.txt: image 'x.jpg' is not a regular file in notes/img",)
+        cases = (
+            ("missing queue image, different blog image", False, _hand_built_blog_image, not_in_queue),
+            ("blog image a directory", True, _blog_image_directory_named_by_a_post, not_regular),
+            ("blog image a symlink outside the blog", True, _blog_image_symlink_outside_named_by_a_post, not_regular),
+            ("blog image a symlink inside notes/img", True, _blog_image_symlink_inside_notes_img, not_regular),
+            ("blog image a dangling symlink", True, _blog_image_dangling_symlink_named_by_a_post, not_regular),
+        )
+        for label, queue_has_image, make_blog_image, expected in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                queue, blog, outside = Path(temp, "queue"), Path(temp, "blog"), Path(temp, "outside.jpg")
+                _queue_with_post(queue, "2026-12-07-a-river.txt", TODAY_X_POST)
+                _write_if(queue_has_image, queue / "img" / "x.jpg", IMAGE_BYTES)
+                _empty_blog(blog)
+                outside.write_bytes(OTTER_BYTES)
+                make_blog_image(blog, outside)
+                before = _snapshot(Path(temp))
+                now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+                outcome = _outcome_or_errors(queue, blog, now)
+
+                self.assertEqual((outcome, _snapshot(Path(temp))), (expected, before))
 
     def test_an_edited_released_post_is_updated_and_an_identical_one_is_listed_unchanged_and_not_rewritten(self):
         name = "posts/2026-12-07-a-river.txt"
