@@ -1,17 +1,27 @@
 import argparse
 import sys
 import time
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.error import HTTPError
 
 from written import written_paths
 
 sleep = time.sleep
+FETCH_TIMEOUT_SECONDS = 20
+USER_AGENT = "publishing-desk-smoke"
 
 
 def fetch(url):
-    raise NotImplementedError(f"no fetch for {url} until the urllib fetch lands")
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+            return response.status, response.read()
+    except HTTPError as error:
+        with error:
+            return error.code, error.read()
 
 
 @dataclass(frozen=True)
@@ -21,7 +31,11 @@ class _Site:
     fetch: Callable
 
     def is_live(self, path):
-        return self.fetch(f"{self.base_url}/{path}") == (200, (self.blog_root / path).read_bytes())
+        try:
+            answer = self.fetch(f"{self.base_url}/{path}")
+        except OSError:
+            return False
+        return answer == (200, (self.blog_root / path).read_bytes())
 
     def not_live(self, paths):
         return [path for path in paths if not self.is_live(path)]

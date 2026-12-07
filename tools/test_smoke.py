@@ -1,10 +1,15 @@
+import functools
 import io
+import socket
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stderr
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+import smoke as smoke_module
 from smoke import Polling, main, smoke
 
 BASE_URL = "https://willemlarsen.github.io"
@@ -103,6 +108,75 @@ class SmokeCliTest(unittest.TestCase):
                 outcome = self._run(temp, live_urls, wrote_text)
 
                 self.assertEqual(outcome, expected)
+
+
+UNAVAILABLE_PATH = "/notes/unavailable.html"
+
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != UNAVAILABLE_PATH:
+            return super().do_GET()
+        self.send_response(503)
+        self.send_header("Content-Length", str(len(NOTE_BYTES)))
+        self.end_headers()
+        self.wfile.write(NOTE_BYTES)
+        return None
+
+    def log_message(self, *args):
+        pass
+
+
+def _closed_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+class SmokeFetchContractTest(unittest.TestCase):
+    def _serve(self, directory):
+        handler = functools.partial(_QuietHandler, directory=directory)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    def _tree(self, pages):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "notes").mkdir()
+        for name, content in pages.items():
+            (root / "notes" / name).write_bytes(content)
+        return root
+
+    def test_the_real_fetch_returns_status_and_bytes_and_a_network_error_counts_as_not_live_without_crashing(self):
+        blog = self._tree(
+            {
+                "river-crossing.html": NOTE_BYTES,
+                "missing.html": NOTE_BYTES,
+                "stale.html": NOTE_BYTES,
+                "unavailable.html": NOTE_BYTES,
+            }
+        )
+        served = self._tree({"river-crossing.html": NOTE_BYTES, "stale.html": STALE_NOTE_BYTES})
+        live_url = self._serve(served)
+        closed_url = f"http://127.0.0.1:{_closed_port()}"
+        cases = {
+            "served with the committed bytes": (live_url, "notes/river-crossing.html", ()),
+            "a page that 404s": (live_url, "notes/missing.html", ("notes/missing.html",)),
+            "connection refused": (closed_url, "notes/river-crossing.html", ("notes/river-crossing.html",)),
+            "served with different bytes": (live_url, "notes/stale.html", ("notes/stale.html",)),
+            "a 503 carrying the committed bytes": (live_url, "notes/unavailable.html", ("notes/unavailable.html",)),
+        }
+        for name, (base_url, path, expected) in cases.items():
+            with self.subTest(name):
+                polling = Polling(rounds=2, interval=0, sleep=lambda seconds: None)
+
+                not_live = smoke([f"wrote {path}"], blog, base_url, fetch=smoke_module.fetch, polling=polling)
+
+                self.assertEqual(not_live, expected)
 
 
 if __name__ == "__main__":
