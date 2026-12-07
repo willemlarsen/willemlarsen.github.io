@@ -36,6 +36,7 @@ THIRTY_DAYS_AGO_POST = (
     "\n"
     "Held back.\n"
 ).encode()
+THREE_DAYS_AGO_POST = THIRTY_DAYS_AGO_POST.replace(b"date: 2026-11-07", b"date: 2026-12-04")
 IMAGE_BYTES = b"\xff\xd8\xff\xd9"
 HERON_BYTES = b"\xff\xd8heron\xff\xd9"
 OTTER_BYTES = b"\xff\xd8otter\xff\xd9"
@@ -183,6 +184,35 @@ class ReleaseTest(unittest.TestCase):
                 now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
 
                 released = release(queue, blog, now, backfill=backfill)
+
+                self.assertEqual(released, expected)
+                self.assertEqual(_blog_files(blog), expected_files)
+
+    def test_the_catch_up_window_edge_respects_the_release_time(self):
+        nothing = Released(released=(), unchanged=(), held=(), images=())
+        edge = Released(
+            released=("posts/2026-12-05-river.txt",),
+            unchanged=(),
+            held=(("posts/2026-12-04-otter.txt", date(2026, 12, 4)),),
+            images=("river.jpg",),
+        )
+        cases = (
+            (datetime(2026, 12, 7, 5, 50, tzinfo=PACIFIC), nothing, []),
+            (
+                datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC),
+                edge,
+                ["notes/img/river.jpg", "posts/2026-12-05-river.txt"],
+            ),
+        )
+        for now, expected, expected_files in cases:
+            with self.subTest(now=now.isoformat()), tempfile.TemporaryDirectory() as temp:
+                queue, blog = Path(temp, "queue"), Path(temp, "blog")
+                _queue_with_post(queue, "2026-12-05-river.txt", TWO_DAYS_AGO_POST)
+                (queue / "posts" / "2026-12-04-otter.txt").write_bytes(THREE_DAYS_AGO_POST)
+                (queue / "img" / "otter.jpg").write_bytes(OTTER_BYTES)
+                _empty_blog(blog)
+
+                released = release(queue, blog, now)
 
                 self.assertEqual(released, expected)
                 self.assertEqual(_blog_files(blog), expected_files)
