@@ -240,6 +240,23 @@ class ReleaseTest(unittest.TestCase):
             )
             self.assertEqual(_blog_files(blog), [])
 
+    def test_drafts_and_non_txt_queue_files_are_never_read(self):
+        with tempfile.TemporaryDirectory() as temp:
+            queue, blog = Path(temp, "queue"), Path(temp, "blog")
+            _queue_with_post(queue)
+            (queue / "drafts" / "sub").mkdir(parents=True)
+            (queue / "drafts" / "half-written.txt").write_bytes(b"titel: Half Wr\xffitten\n")
+            (queue / "drafts" / "sub" / "x.txt").write_bytes(b"date: someday\n")
+            (queue / "posts" / "notes.md").write_bytes(b"slug: river-crossing\nnot a post\n")
+            _empty_blog(blog)
+            now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+            released = release(queue, blog, now)
+
+            self.assertEqual(released.released, ("posts/river-crossing.txt",))
+            self.assertEqual(_blog_files(blog), ["notes/img/river.jpg", "posts/river-crossing.txt"])
+            self.assertEqual(_files_holding(blog, [b"Half Wr", b"someday", b"not a post"]), [])
+
 
 if __name__ == "__main__":
     unittest.main()
