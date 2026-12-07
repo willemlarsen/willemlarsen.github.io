@@ -49,8 +49,31 @@ class CheckPageTest(unittest.TestCase):
 
                 self.assertEqual(problems, expected)
 
+    def test_an_index_thumbnail_without_alt_fails_and_a_note_with_an_empty_nav_before_its_links_reports_nav_missing(self):
+        for case, html_text, page_kind, expected in SURVIVOR_CASES:
+            with self.subTest(case):
+                problems = check_page(html_text, page_kind)
+
+                self.assertEqual(problems, expected)
+
 
 INDEX_PAGE = (Path(__file__).parent.parent / "notes" / "index.html").read_text(encoding="utf-8")
+FIRST_THUMBNAIL = '<img src="img/bottom-up-governance.jpg" alt=""'
+SURVIVOR_CASES = (
+    (
+        "index thumbnail alt removed",
+        INDEX_PAGE.replace(FIRST_THUMBNAIL, '<img src="img/bottom-up-governance.jpg"', 1),
+        "index",
+        ("img without alt: img/bottom-up-governance.jpg",),
+    ),
+    ("index thumbnails with empty alt", INDEX_PAGE, "index", ()),
+    (
+        "note nav empty with links after it",
+        NAV_LINE.sub('  <nav></nav>\n  <p><a href="../">Willem Larsen</a></p>\n', NOTE_PAGE, count=1),
+        "note",
+        ("nav links are missing",),
+    ),
+)
 WROTE_BOTH = "wrote notes/watersheds.html\nwrote notes/index.html\n"
 ART_ALT_LINE = "notes/watersheds.html: art image alt is empty or missing"
 EXTRA_IMG_LINE = "notes/watersheds.html: img without alt: img/extra.jpg"
