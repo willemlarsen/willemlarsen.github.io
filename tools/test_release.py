@@ -1,0 +1,58 @@
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from release import Released, release
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+TODAY_POST = (
+    "title: River Crossing\n"
+    "date: 2026-12-07\n"
+    "slug: river-crossing\n"
+    "image: river.jpg\n"
+    "alt: A ford across a shallow river\n"
+    "\n"
+    "First paragraph.\n"
+).encode()
+IMAGE_BYTES = b"\xff\xd8\xff\xd9"
+
+
+def _queue_with_post(queue):
+    (queue / "posts").mkdir(parents=True)
+    (queue / "img").mkdir()
+    (queue / "posts" / "river-crossing.txt").write_bytes(TODAY_POST)
+    (queue / "img" / "river.jpg").write_bytes(IMAGE_BYTES)
+
+
+def _empty_blog(blog):
+    (blog / "posts").mkdir(parents=True)
+    (blog / "notes" / "img").mkdir(parents=True)
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_a_valid_post_dated_today_is_copied_with_its_image_at_0617_pacific(self):
+        with tempfile.TemporaryDirectory() as temp:
+            queue, blog = Path(temp, "queue"), Path(temp, "blog")
+            _queue_with_post(queue)
+            _empty_blog(blog)
+            now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+            released = release(queue, blog, now)
+
+            self.assertEqual(
+                released,
+                Released(
+                    released=("posts/river-crossing.txt",),
+                    unchanged=(),
+                    held=(),
+                    images=("river.jpg",),
+                ),
+            )
+            self.assertEqual((blog / "posts" / "river-crossing.txt").read_bytes(), TODAY_POST)
+            self.assertEqual((blog / "notes" / "img" / "river.jpg").read_bytes(), IMAGE_BYTES)
+
+
+if __name__ == "__main__":
+    unittest.main()
