@@ -111,10 +111,17 @@ class SmokeCliTest(unittest.TestCase):
 
 
 UNAVAILABLE_PATH = "/notes/unavailable.html"
+RAW_ANSWERS = {
+    "/notes/cut-short.html": b"HTTP/1.0 200 OK\r\nContent-Length: 1000\r\n\r\n" + NOTE_BYTES,
+    "/notes/garbled.html": b"NOT AN HTTP STATUS LINE\r\n\r\n",
+}
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
+        if self.path in RAW_ANSWERS:
+            self.wfile.write(RAW_ANSWERS[self.path])
+            return None
         if self.path != UNAVAILABLE_PATH:
             return super().do_GET()
         self.send_response(503)
@@ -177,6 +184,17 @@ class SmokeFetchContractTest(unittest.TestCase):
                 not_live = smoke([f"wrote {path}"], blog, base_url, fetch=smoke_module.fetch, polling=polling)
 
                 self.assertEqual(not_live, expected)
+
+    def test_a_cut_short_body_or_a_malformed_status_line_counts_as_not_live_without_crashing(self):
+        blog = self._tree({"cut-short.html": NOTE_BYTES, "garbled.html": NOTE_BYTES})
+        base_url = self._serve(self._tree({}))
+        for name in ("cut-short.html", "garbled.html"):
+            with self.subTest(name):
+                polling = Polling(rounds=2, interval=0, sleep=lambda seconds: None)
+
+                not_live = smoke([f"wrote notes/{name}"], blog, base_url, fetch=smoke_module.fetch, polling=polling)
+
+                self.assertEqual(not_live, (f"notes/{name}",))
 
 
 if __name__ == "__main__":

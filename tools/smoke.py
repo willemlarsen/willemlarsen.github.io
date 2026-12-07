@@ -4,6 +4,7 @@ import time
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError
 
@@ -33,7 +34,7 @@ class _Site:
     def is_live(self, path):
         try:
             answer = self.fetch(f"{self.base_url}/{path}")
-        except OSError:
+        except (OSError, HTTPException):
             return False
         return answer == (200, (self.blog_root / path).read_bytes())
 
