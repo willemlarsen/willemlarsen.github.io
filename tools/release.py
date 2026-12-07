@@ -37,7 +37,8 @@ def release(queue_root, blog_root, now, backfill=False):
     window = CatchUpWindow.ending(pacific_now.date(), backfill)
     queued = _read_queue(queue)
     due = _posts_where(queued, window.is_due)
-    _raise_any(_image_problems(due, queue))
+    not_yet_due = _posts_where(queued, window.is_not_yet_due)
+    _raise_any(_image_problems(due, queue) + _shared_image_problems(due, not_yet_due))
     for name, post in due:
         _copy_post(name, post, queue, blog)
     return _released(due, _posts_where(queued, window.is_held))
@@ -57,6 +58,9 @@ class CatchUpWindow:
 
     def is_held(self, post):
         return post.date < self.earliest
+
+    def is_not_yet_due(self, post):
+        return post.date > self.today
 
 
 def _read_queue(queue):
@@ -95,6 +99,15 @@ def _image_problems(due, queue):
         f"queue/{name}: image '{post.image}' is not a file in queue/img"
         for name, post in due
         if not _is_file_inside(folder / post.image, folder)
+    ]
+
+
+def _shared_image_problems(due, not_yet_due):
+    future_images = {post.image for _, post in not_yet_due}
+    return [
+        f"queue/{name}: image '{post.image}' is also used by a post not yet due"
+        for name, post in due
+        if post.image in future_images
     ]
 
 

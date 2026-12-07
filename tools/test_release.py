@@ -328,6 +328,25 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(raised.exception.errors, not_a_file)
                 self.assertEqual(_blog_files(blog), [])
 
+    def test_a_due_post_sharing_an_image_with_a_post_not_yet_due_raises_release_error_and_copies_nothing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            queue, blog = Path(temp, "queue"), Path(temp, "blog")
+            _queue_with_post(queue, "2026-12-07-a-river.txt", TODAY_POST.replace(b"river.jpg", b"x.jpg"))
+            tomorrow = TOMORROW_POST.replace(b"heron.jpg", b"x.jpg")
+            (queue / "posts" / "2026-12-08-b-heron.txt").write_bytes(tomorrow)
+            (queue / "img" / "x.jpg").write_bytes(IMAGE_BYTES)
+            _empty_blog(blog)
+            now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+            with self.assertRaises(ReleaseError) as raised:
+                release(queue, blog, now)
+
+            self.assertEqual(
+                raised.exception.errors,
+                ("queue/posts/2026-12-07-a-river.txt: image 'x.jpg' is also used by a post not yet due",),
+            )
+            self.assertEqual(_blog_files(blog), [])
+
 
 if __name__ == "__main__":
     unittest.main()
