@@ -4,6 +4,10 @@ from push import PushResult, push_with_retry
 
 PUSH = ["git", "push"]
 PULL_REBASE = ["git", "pull", "--rebase"]
+FETCH = ["git", "fetch", "origin"]
+IS_ANCESTOR = ["git", "merge-base", "--is-ancestor", "HEAD", "origin/master"]
+CHECK_REMOTE = [FETCH, IS_ANCESTOR]
+NOT_ANCESTOR = (1, "")
 RESET = "fatal: unable to access: Connection reset by peer"
 TIMED_OUT = "fatal: unable to access: Operation timed out"
 PERMISSION_DENIED = (
@@ -16,16 +20,18 @@ JITTER_DRAW = 0.5
 
 
 class _FakeGit:
-    def __init__(self, push_outcomes, pull_outcomes=()):
-        self.push_outcomes = list(push_outcomes)
-        self.pull_outcomes = list(pull_outcomes)
+    def __init__(self, push_outcomes, pull_outcomes=(), ancestor_outcomes=()):
+        self.replies = {
+            tuple(PUSH): (list(push_outcomes), None),
+            tuple(PULL_REBASE): (list(pull_outcomes), (0, "")),
+            tuple(IS_ANCESTOR): (list(ancestor_outcomes), NOT_ANCESTOR),
+        }
         self.commands = []
 
     def run(self, cmd):
         self.commands.append(cmd)
-        if cmd == PUSH:
-            return self.push_outcomes.pop(0)
-        return self.pull_outcomes.pop(0) if self.pull_outcomes else (0, "")
+        queued, default = self.replies.get(tuple(cmd), ([], (0, "")))
+        return queued.pop(0) if queued else default
 
     def sleep(self, seconds):
         self.commands.append(["sleep", seconds])
@@ -41,13 +47,15 @@ class PushWithRetryTest(unittest.TestCase):
             "succeeds on the third attempt": (
                 [(1, RESET), (128, TIMED_OUT), (0, "")],
                 PushResult(ok=True, attempts=3, last_error=""),
-                [PUSH, ["sleep", 15.0], PULL_REBASE, PUSH, ["sleep", 25.0], PULL_REBASE, PUSH],
+                [PUSH, *CHECK_REMOTE, ["sleep", 15.0], PULL_REBASE, PUSH,
+                 *CHECK_REMOTE, ["sleep", 25.0], PULL_REBASE, PUSH],
             ),
             "fails after 1 + 3 retries": (
                 [(1, RESET), (1, TIMED_OUT), (1, RESET), (1, "fatal: Operation timed out at last")],
                 PushResult(ok=False, attempts=4, last_error="fatal: Operation timed out at last"),
-                [PUSH, ["sleep", 15.0], PULL_REBASE, PUSH, ["sleep", 25.0], PULL_REBASE, PUSH,
-                 ["sleep", 45.0], PULL_REBASE, PUSH],
+                [PUSH, *CHECK_REMOTE, ["sleep", 15.0], PULL_REBASE, PUSH,
+                 *CHECK_REMOTE, ["sleep", 25.0], PULL_REBASE, PUSH,
+                 *CHECK_REMOTE, ["sleep", 45.0], PULL_REBASE, PUSH],
             ),
         }
         for name, (push_outcomes, expected_result, expected_commands) in cases.items():
@@ -76,12 +84,38 @@ class PushWithRetryTest(unittest.TestCase):
                 [(1, RESET), (0, "")],
                 [(1, REBASE_CONFLICT)],
                 PushResult(ok=False, attempts=1, last_error=REBASE_CONFLICT),
-                [PUSH, ["sleep", 15.0], PULL_REBASE],
+                [PUSH, *CHECK_REMOTE, ["sleep", 15.0], PULL_REBASE],
             ),
         }
         for name, (push_outcomes, pull_outcomes, expected_result, expected_commands) in cases.items():
             with self.subTest(name):
                 git = _FakeGit(push_outcomes, pull_outcomes)
+
+                result = push_with_retry(git.run, git.sleep, _random)
+
+                self.assertEqual((result, git.commands), (expected_result, expected_commands))
+
+    def test_after_a_transient_push_failure_a_remote_that_already_holds_head_counts_as_pushed_and_is_not_pushed_again(self):
+        cases = {
+            "remote already holds HEAD": (
+                [(0, "")],
+                PushResult(ok=True, attempts=1, last_error=""),
+                [PUSH, *CHECK_REMOTE],
+            ),
+            "remote does not hold HEAD": (
+                [NOT_ANCESTOR],
+                PushResult(ok=True, attempts=2, last_error=""),
+                [PUSH, *CHECK_REMOTE, ["sleep", 15.0], PULL_REBASE, PUSH],
+            ),
+            "the check itself errors": (
+                [(128, "fatal: Not a valid object name origin/master")],
+                PushResult(ok=True, attempts=2, last_error=""),
+                [PUSH, *CHECK_REMOTE, ["sleep", 15.0], PULL_REBASE, PUSH],
+            ),
+        }
+        for name, (ancestor_outcomes, expected_result, expected_commands) in cases.items():
+            with self.subTest(name):
+                git = _FakeGit([(1, RESET), (0, "")], ancestor_outcomes=ancestor_outcomes)
 
                 result = push_with_retry(git.run, git.sleep, _random)
 
