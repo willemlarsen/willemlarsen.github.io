@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Release run record, schema 1",
+  "description": "The JSON record that release.py --record PATH writes after every run whose arguments parsed. Retry attempts (push.py) and smoke seconds (smoke.py) are separate step records and are not part of this record; the workflow keeps them alongside it. format is asserted by tools/run_record.py.",
+  "type": "object",
+  "required": [
+    "schema",
+    "outcome",
+    "released",
+    "unchanged",
+    "held",
+    "images",
+    "errors",
+    "started",
+    "finished",
+    "duration_seconds"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"type": "integer", "const": 1},
+    "outcome": {"type": "string", "enum": ["released", "nothing due", "invalid queue", "copy failed"]},
+    "released": {"type": "array", "items": {"type": "string"}},
+    "unchanged": {"type": "array", "items": {"type": "string"}},
+    "held": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "date"],
+        "additionalProperties": false,
+        "properties": {
+          "path": {"type": "string"},
+          "date": {"type": "string", "format": "date"}
+        }
+      }
+    },
+    "images": {"type": "array", "items": {"type": "string"}},
+    "errors": {"type": "array", "items": {"type": "string"}},
+    "started": {"type": "string", "format": "date-time"},
+    "finished": {"type": "string", "format": "date-time"},
+    "duration_seconds": {"type": "number", "minimum": 0}
+  }
+}
