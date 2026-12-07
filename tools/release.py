@@ -25,6 +25,10 @@ class ReleaseError(Exception):
         return self._errors
 
 
+class InputError(ReleaseError):
+    pass
+
+
 class CopyError(Exception):
     def __init__(self, path, reason):
         super().__init__(f"{path}: copy failed: {reason}")
@@ -43,6 +47,7 @@ NOTHING_RELEASED = Released(released=(), unchanged=(), held=(), images=())
 
 def release(queue_root, blog_root, now, backfill=False):
     queue, blog = Path(queue_root), Path(blog_root)
+    _raise_any(_input_problems(queue, blog), InputError)
     pacific_now = now.astimezone(PACIFIC)
     if pacific_now.time() < RELEASE_TIME:
         return NOTHING_RELEASED
@@ -87,9 +92,34 @@ def _read_queue(queue):
     return queued
 
 
-def _raise_any(problems):
+def _raise_any(problems, error=ReleaseError):
     if problems:
-        raise ReleaseError(problems)
+        raise error(problems)
+
+
+def _input_problems(queue, blog):
+    return _folder_tree_problems(queue, required=("posts",), optional=()) + _folder_tree_problems(
+        blog, required=("notes",), optional=("posts", "notes/img")
+    )
+
+
+def _folder_tree_problems(root, required, optional):
+    root_problem = _folder_problem(root, required=True)
+    if root_problem:
+        return [root_problem]
+    return _subfolder_problems(root, required, True) + _subfolder_problems(root, optional, False)
+
+
+def _subfolder_problems(root, names, required):
+    return [problem for name in names if (problem := _folder_problem(root / name, required))]
+
+
+def _folder_problem(path, required):
+    if path.is_dir():
+        return None
+    if path.exists():
+        return f"{path}: not a directory"
+    return f"{path}: missing" if required else None
 
 
 def _parse_into(path, queued, problems):
@@ -197,8 +227,13 @@ def _copy_all(changed, queue, blog):
 
 
 def _copy_post(name, post, queue, blog):
-    shutil.copyfile(queue / name, blog / name)
-    shutil.copyfile(queue / "img" / post.image, blog / "notes" / "img" / post.image)
+    _copy_into(queue / name, blog / name)
+    _copy_into(queue / "img" / post.image, blog / "notes" / "img" / post.image)
+
+
+def _copy_into(source, target):
+    target.parent.mkdir(exist_ok=True)
+    shutil.copyfile(source, target)
 
 
 def main(argv=None):
@@ -212,6 +247,8 @@ def main(argv=None):
 def _run(args, started):
     try:
         outcome = release(args.queue, args.blog, args.now or started, args.backfill)
+    except InputError as error:
+        return _report_errors(error), _record("invalid input", NOTHING_RELEASED, error.errors)
     except ReleaseError as error:
         return _report_errors(error), _record("invalid queue", NOTHING_RELEASED, error.errors)
     except CopyError as error:

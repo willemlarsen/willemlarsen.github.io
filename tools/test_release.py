@@ -14,6 +14,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from release import CopyError, Released, ReleaseError, main, release
+from run_record import record_problems
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 TODAY_POST = (
@@ -751,6 +752,100 @@ class ReleaseRecordTest(unittest.TestCase):
 
                 (code, stdout, stderr), contents = expected
                 self.assertEqual(outcome, ((code, stdout, stderr.format(record=record)), contents))
+
+
+def _remove(*parts):
+    return lambda temp: shutil.rmtree(Path(temp, *parts))
+
+
+def _file_instead(*folders):
+    def replace(temp):
+        for parts in folders:
+            shutil.rmtree(Path(temp, *parts))
+            Path(temp, *parts).write_bytes(b"not a folder")
+
+    return replace
+
+
+def _remove_all(*removals):
+    def remove(temp):
+        for removal in removals:
+            removal(temp)
+
+    return remove
+
+
+def _tree(root):
+    return sorted(path.relative_to(root).as_posix() for path in root.rglob("*"))
+
+
+def _input_run(temp, break_input, now):
+    queue, blog, record = Path(temp, "queue"), Path(temp, "blog"), Path(temp, "run.json")
+    _queue_with_post(queue, "2026-12-07-a-river.txt")
+    _empty_blog(blog)
+    break_input(temp)
+    before = _tree(Path(temp))
+    code, stdout, stderr = _run_main(["--queue", str(queue), "--blog", str(blog), "--now", now, "--record", str(record)])
+    written = json.loads(record.read_text(encoding="utf-8"))
+    errors = [line.replace(temp, "{temp}") for line in written["errors"]]
+    made = [path for path in _tree(Path(temp)) if path not in before]
+    return (code, stdout, stderr.replace(temp, "{temp}")), (written["outcome"], errors), record_problems(written), made
+
+
+def _invalid_input(*errors):
+    return (1, "", "".join(f"{line}\n" for line in errors)), ("invalid input", list(errors)), [], ["run.json"]
+
+
+AT_0517 = "2026-12-07T05:17:00-08:00"
+NO_BLOG_POSTS_OR_IMG = _remove_all(_remove("blog", "posts"), _remove("blog", "notes", "img"))
+FIRST_RELEASE_MADE = [
+    "blog/notes/img",
+    "blog/notes/img/river.jpg",
+    "blog/posts",
+    "blog/posts/2026-12-07-a-river.txt",
+    "run.json",
+]
+
+
+class ReleaseInputTest(unittest.TestCase):
+    def test_a_missing_or_wrong_kind_input_folder_exits_1_naming_it_before_any_write_and_blog_posts_and_notes_img_are_made_on_first_use(self):
+        at_0617 = "2026-12-07T06:17:00-08:00"
+        cases = (
+            ("--queue missing", _remove("queue"), at_0617, _invalid_input("{temp}/queue: missing")),
+            ("queue/posts missing", _remove("queue", "posts"), at_0617, _invalid_input("{temp}/queue/posts: missing")),
+            ("queue/posts a file", _file_instead(("queue", "posts")), at_0617, _invalid_input("{temp}/queue/posts: not a directory")),
+            ("--blog missing", _remove("blog"), at_0617, _invalid_input("{temp}/blog: missing")),
+            ("blog/notes missing", _remove("blog", "notes"), at_0617, _invalid_input("{temp}/blog/notes: missing")),
+            (
+                "blog/posts and blog/notes/img files",
+                _file_instead(("blog", "posts"), ("blog", "notes", "img")),
+                at_0617,
+                _invalid_input("{temp}/blog/notes/img: not a directory", "{temp}/blog/posts: not a directory"),
+            ),
+            (
+                "queue and blog missing before 06:00",
+                _remove_all(_remove("queue"), _remove("blog")),
+                AT_0517,
+                _invalid_input("{temp}/blog: missing", "{temp}/queue: missing"),
+            ),
+            (
+                "first release makes blog/posts and blog/notes/img",
+                NO_BLOG_POSTS_OR_IMG,
+                at_0617,
+                ((0, "released posts/2026-12-07-a-river.txt\n", ""), ("released", []), [], FIRST_RELEASE_MADE),
+            ),
+            (
+                "nothing due makes no folder",
+                NO_BLOG_POSTS_OR_IMG,
+                AT_0517,
+                ((0, "nothing due\n", ""), ("nothing due", []), [], ["run.json"]),
+            ),
+        )
+        for label, break_input, now, expected in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                outcome = _input_run(temp, break_input, now)
+
+                self.assertEqual(outcome, expected)
 
 
 if __name__ == "__main__":
