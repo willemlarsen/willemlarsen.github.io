@@ -1,6 +1,6 @@
 import shutil
 from dataclasses import dataclass
-from datetime import time
+from datetime import date, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -8,6 +8,7 @@ from publish import parse_post
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 RELEASE_TIME = time(6, 0)
+CATCH_UP = timedelta(days=2)
 
 
 @dataclass(frozen=True)
@@ -23,17 +24,50 @@ def release(queue_root, blog_root, now, backfill=False):
     pacific_now = now.astimezone(PACIFIC)
     if pacific_now.time() < RELEASE_TIME:
         return Released(released=(), unchanged=(), held=(), images=())
-    posts, images = [], []
-    for path in sorted((queue / "posts").glob("*.txt")):
-        post = parse_post(path.read_bytes(), f"queue/posts/{path.name}")
-        if not _is_due(post, pacific_now.date()):
-            continue
-        shutil.copyfile(path, blog / "posts" / path.name)
-        shutil.copyfile(queue / "img" / post.image, blog / "notes" / "img" / post.image)
-        posts.append(f"posts/{path.name}")
-        images.append(post.image)
-    return Released(released=tuple(posts), unchanged=(), held=(), images=tuple(images))
+    window = CatchUpWindow.ending(pacific_now.date(), backfill)
+    queued = _read_queue(queue)
+    due = _posts_where(queued, window.is_due)
+    for name, post in due:
+        _copy_post(name, post, queue, blog)
+    return _released(due, _posts_where(queued, window.is_held))
 
 
-def _is_due(post, today):
-    return post.date <= today
+@dataclass(frozen=True)
+class CatchUpWindow:
+    earliest: date
+    today: date
+
+    @classmethod
+    def ending(cls, today, backfill):
+        return cls(earliest=date.min if backfill else today - CATCH_UP, today=today)
+
+    def is_due(self, post):
+        return self.earliest <= post.date <= self.today
+
+    def is_held(self, post):
+        return post.date < self.earliest
+
+
+def _read_queue(queue):
+    return [
+        (f"posts/{path.name}", parse_post(path.read_bytes(), f"queue/posts/{path.name}"))
+        for path in sorted((queue / "posts").glob("*.txt"))
+    ]
+
+
+def _posts_where(queued, keep):
+    return [(name, post) for name, post in queued if keep(post)]
+
+
+def _released(due, held):
+    return Released(
+        released=tuple(name for name, _ in due),
+        unchanged=(),
+        held=tuple((name, post.date) for name, post in held),
+        images=tuple(post.image for _, post in due),
+    )
+
+
+def _copy_post(name, post, queue, blog):
+    shutil.copyfile(queue / name, blog / name)
+    shutil.copyfile(queue / "img" / post.image, blog / "notes" / "img" / post.image)

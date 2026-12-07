@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -26,8 +26,19 @@ TOMORROW_POST = (
     "\n"
     "Not yet.\n"
 ).encode()
+TWO_DAYS_AGO_POST = TODAY_POST.replace(b"date: 2026-12-07", b"date: 2026-12-05")
+THIRTY_DAYS_AGO_POST = (
+    "title: Otter Tracks\n"
+    "date: 2026-11-07\n"
+    "slug: otter-tracks\n"
+    "image: otter.jpg\n"
+    "alt: Otter tracks in wet sand\n"
+    "\n"
+    "Held back.\n"
+).encode()
 IMAGE_BYTES = b"\xff\xd8\xff\xd9"
 HERON_BYTES = b"\xff\xd8heron\xff\xd9"
+OTTER_BYTES = b"\xff\xd8otter\xff\xd9"
 
 
 def _queue_with_post(queue, file_name="river-crossing.txt", post=TODAY_POST):
@@ -130,6 +141,51 @@ class ReleaseTest(unittest.TestCase):
             )
             self.assertEqual(_blog_files(blog), ["notes/img/river.jpg", "posts/river-crossing.txt"])
             self.assertEqual(_files_holding(blog, (b"heron-morning", b"Heron Morning", HERON_BYTES)), [])
+
+    def test_catch_up_releases_two_days_back_and_holds_older_posts_until_backfill(self):
+        held_otter = (("posts/2026-11-07-otter.txt", date(2026, 11, 7)),)
+        cases = (
+            (
+                False,
+                Released(
+                    released=("posts/2026-12-05-river.txt",),
+                    unchanged=(),
+                    held=held_otter,
+                    images=("river.jpg",),
+                ),
+                ["notes/img/river.jpg", "posts/2026-12-05-river.txt"],
+            ),
+            (
+                True,
+                Released(
+                    released=("posts/2026-11-07-otter.txt", "posts/2026-12-05-river.txt"),
+                    unchanged=(),
+                    held=(),
+                    images=("otter.jpg", "river.jpg"),
+                ),
+                [
+                    "notes/img/otter.jpg",
+                    "notes/img/river.jpg",
+                    "posts/2026-11-07-otter.txt",
+                    "posts/2026-12-05-river.txt",
+                ],
+            ),
+        )
+        for backfill, expected, expected_files in cases:
+            with self.subTest(backfill=backfill), tempfile.TemporaryDirectory() as temp:
+                queue, blog = Path(temp, "queue"), Path(temp, "blog")
+                _queue_with_post(queue, "2026-12-05-river.txt", TWO_DAYS_AGO_POST)
+                (queue / "posts" / "2026-11-07-otter.txt").write_bytes(THIRTY_DAYS_AGO_POST)
+                (queue / "img" / "otter.jpg").write_bytes(OTTER_BYTES)
+                (queue / "posts" / "2026-12-08-heron.txt").write_bytes(TOMORROW_POST)
+                (queue / "img" / "heron.jpg").write_bytes(HERON_BYTES)
+                _empty_blog(blog)
+                now = datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC)
+
+                released = release(queue, blog, now, backfill=backfill)
+
+                self.assertEqual(released, expected)
+                self.assertEqual(_blog_files(blog), expected_files)
 
 
 if __name__ == "__main__":
