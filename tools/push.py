@@ -29,11 +29,11 @@ def failed_transiently(code, stderr):
 def push_with_retry(run, sleep, random):
     code, stderr = run(PUSH)
     attempts = 1
-    for retry in range(RETRIES):
-        if not failed_transiently(code, stderr):
-            break
-        sleep(backoff_seconds(retry, random))
-        run(PULL_REBASE)
+    while attempts <= RETRIES and failed_transiently(code, stderr):
+        sleep(backoff_seconds(attempts - 1, random))
+        rebase_code, rebase_stderr = run(PULL_REBASE)
+        if rebase_code != 0:
+            return PushResult(ok=False, attempts=attempts, last_error=rebase_stderr)
         code, stderr = run(PUSH)
         attempts += 1
     return PushResult(ok=code == 0, attempts=attempts, last_error=stderr)
