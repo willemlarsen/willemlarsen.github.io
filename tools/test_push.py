@@ -88,7 +88,7 @@ class PushWithRetryTest(unittest.TestCase):
                 PushResult(ok=False, attempts=4, last_error="fatal: Operation timed out at last"),
                 [PUSH, *CHECK_REMOTE, ["sleep", 15.0], PULL_REBASE, PUSH,
                  *CHECK_REMOTE, ["sleep", 25.0], PULL_REBASE, PUSH,
-                 *CHECK_REMOTE, ["sleep", 45.0], PULL_REBASE, PUSH],
+                 *CHECK_REMOTE, ["sleep", 45.0], PULL_REBASE, PUSH, *CHECK_REMOTE],
             ),
         }
         for name, (push_outcomes, expected_result, expected_commands) in cases.items():
@@ -153,6 +153,28 @@ class PushWithRetryTest(unittest.TestCase):
                 result = push_with_retry(git.run, git.sleep, _random)
 
                 self.assertEqual((result, git.commands), (expected_result, expected_commands))
+
+    def test_after_the_final_transient_push_failure_a_remote_that_holds_head_counts_as_pushed_and_otherwise_the_final_stderr_is_reported(self):
+        final_stderr = "fatal: Operation timed out at last"
+        four_failures = [(1, RESET), (1, TIMED_OUT), (1, RESET), (1, final_stderr), (0, "")]
+        every_attempt = [PUSH, *CHECK_REMOTE, ["sleep", 15.0], PULL_REBASE, PUSH,
+                         *CHECK_REMOTE, ["sleep", 25.0], PULL_REBASE, PUSH,
+                         *CHECK_REMOTE, ["sleep", 45.0], PULL_REBASE, PUSH, *CHECK_REMOTE]
+        cases = {
+            "remote holds HEAD after the final failure": ((0, ""), PushResult(ok=True, attempts=4, last_error="")),
+            "remote does not hold HEAD": (NOT_ANCESTOR, PushResult(ok=False, attempts=4, last_error=final_stderr)),
+            "the final check itself errors": (
+                (128, "fatal: Not a valid object name origin/master"),
+                PushResult(ok=False, attempts=4, last_error=final_stderr),
+            ),
+        }
+        for name, (final_check, expected_result) in cases.items():
+            with self.subTest(name):
+                git = _FakeGit(four_failures, ancestor_outcomes=[NOT_ANCESTOR] * 3 + [final_check])
+
+                result = push_with_retry(git.run, git.sleep, _random)
+
+                self.assertEqual((result, git.commands), (expected_result, every_attempt))
 
 
 class PushTransientTableTest(unittest.TestCase):

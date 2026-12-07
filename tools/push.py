@@ -64,15 +64,23 @@ def remote_has_head(run, branch):
     return code == 0
 
 
+def pushed(attempts):
+    return PushResult(ok=True, attempts=attempts, last_error="")
+
+
 def retry_once(run, sleep, random, branch, attempts):
     if remote_has_head(run, branch):
-        return PushResult(ok=True, attempts=attempts, last_error=""), False
+        return pushed(attempts), False
     sleep(backoff_seconds(attempts - 1, random))
     return rebase_then_push(run, attempts)
 
 
+def settle_final_ambiguous_failure(run, branch, result):
+    return pushed(result.attempts) if remote_has_head(run, branch) else result
+
+
 def push_with_retry(run=run, sleep=time.sleep, random=randomness.random, branch="master"):
-    result, retryable = push_once(run, attempts=1)
-    while retryable and result.attempts <= RETRIES:
-        result, retryable = retry_once(run, sleep, random, branch, result.attempts)
-    return result
+    result, ambiguous = push_once(run, attempts=1)
+    while ambiguous and result.attempts <= RETRIES:
+        result, ambiguous = retry_once(run, sleep, random, branch, result.attempts)
+    return settle_final_ambiguous_failure(run, branch, result) if ambiguous else result
