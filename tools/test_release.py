@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -16,13 +16,14 @@ TODAY_POST = (
     "\n"
     "First paragraph.\n"
 ).encode()
+DST_START_POST = TODAY_POST.replace(b"date: 2026-12-07", b"date: 2026-03-08")
 IMAGE_BYTES = b"\xff\xd8\xff\xd9"
 
 
-def _queue_with_post(queue, file_name="river-crossing.txt"):
+def _queue_with_post(queue, file_name="river-crossing.txt", post=TODAY_POST):
     (queue / "posts").mkdir(parents=True)
     (queue / "img").mkdir()
-    (queue / "posts" / file_name).write_bytes(TODAY_POST)
+    (queue / "posts" / file_name).write_bytes(post)
     (queue / "img" / "river.jpg").write_bytes(IMAGE_BYTES)
 
 
@@ -64,6 +65,26 @@ class ReleaseTest(unittest.TestCase):
 
             self.assertEqual(released, Released(released=(), unchanged=(), held=(), images=()))
             self.assertEqual(sorted(p.name for p in blog.rglob("*") if p.is_file()), [])
+
+    def test_today_is_the_pacific_date_across_dst(self):
+        due = ("posts/2026-03-08-river.txt",)
+        cases = (
+            (datetime(2026, 3, 8, 13, 17, tzinfo=timezone.utc), due, ("river.jpg",)),
+            (datetime(2026, 3, 8, 13, 0, tzinfo=timezone.utc), due, ("river.jpg",)),
+            (datetime(2026, 3, 8, 7, 17, tzinfo=timezone.utc), (), ()),
+        )
+        for now, expected_posts, expected_images in cases:
+            with self.subTest(now=now.isoformat()), tempfile.TemporaryDirectory() as temp:
+                queue, blog = Path(temp, "queue"), Path(temp, "blog")
+                _queue_with_post(queue, "2026-03-08-river.txt", DST_START_POST)
+                _empty_blog(blog)
+
+                released = release(queue, blog, now)
+
+                self.assertEqual(
+                    released,
+                    Released(released=expected_posts, unchanged=(), held=(), images=expected_images),
+                )
 
 
 if __name__ == "__main__":

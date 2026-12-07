@@ -20,13 +20,20 @@ class Released:
 
 def release(queue_root, blog_root, now, backfill=False):
     queue, blog = Path(queue_root), Path(blog_root)
-    if now.astimezone(PACIFIC).time() < RELEASE_TIME:
+    pacific_now = now.astimezone(PACIFIC)
+    if pacific_now.time() < RELEASE_TIME:
         return Released(released=(), unchanged=(), held=(), images=())
     posts, images = [], []
     for path in sorted((queue / "posts").glob("*.txt")):
         post = parse_post(path.read_bytes(), f"queue/posts/{path.name}")
+        if not _is_due(post, pacific_now.date()):
+            continue
         shutil.copyfile(path, blog / "posts" / path.name)
         shutil.copyfile(queue / "img" / post.image, blog / "notes" / "img" / post.image)
         posts.append(f"posts/{path.name}")
         images.append(post.image)
     return Released(released=tuple(posts), unchanged=(), held=(), images=tuple(images))
+
+
+def _is_due(post, today):
+    return post.date <= today
