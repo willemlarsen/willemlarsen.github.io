@@ -1,6 +1,8 @@
+import argparse
 import shutil
+import sys
 from dataclasses import dataclass
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -9,6 +11,7 @@ from publish import PostError, parse_post
 PACIFIC = ZoneInfo("America/Los_Angeles")
 RELEASE_TIME = time(6, 0)
 CATCH_UP = timedelta(days=2)
+clock = datetime.now
 
 
 class ReleaseError(Exception):
@@ -180,3 +183,38 @@ def _names(entries):
 def _copy_post(name, post, queue, blog):
     shutil.copyfile(queue / name, blog / name)
     shutil.copyfile(queue / "img" / post.image, blog / "notes" / "img" / post.image)
+
+
+def main(argv=None):
+    args = _arguments(argv)
+    try:
+        outcome = release(args.queue, args.blog, args.now or clock(PACIFIC), args.backfill)
+    except ReleaseError as error:
+        return _report_errors(error)
+    _report(outcome)
+    return 0
+
+
+def _report_errors(error):
+    print("\n".join(error.errors), file=sys.stderr)
+    return 1
+
+
+def _arguments(argv):
+    parser = argparse.ArgumentParser(description="Copy due queued posts and their images into the blog.")
+    parser.add_argument("--queue", required=True)
+    parser.add_argument("--blog", required=True)
+    parser.add_argument("--now", type=datetime.fromisoformat)
+    parser.add_argument("--backfill", action="store_true")
+    return parser.parse_args(argv)
+
+
+def _report(outcome):
+    lines = [f"released {name}" for name in outcome.released] + [
+        f"held: {name} dated {day.isoformat()}; run with backfill to release" for name, day in outcome.held
+    ]
+    print("\n".join(lines or ["nothing due"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

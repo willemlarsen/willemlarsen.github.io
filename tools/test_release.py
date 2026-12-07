@@ -1,11 +1,14 @@
+import io
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timezone
 from pathlib import Path
+from unittest import mock
 from zoneinfo import ZoneInfo
 
-from release import Released, ReleaseError, release
+from release import Released, ReleaseError, main, release
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 TODAY_POST = (
@@ -429,6 +432,77 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(released, expected)
                 self.assertEqual(_blog_contents(blog), {name: TODAY_X_POST, "notes/img/x.jpg": IMAGE_BYTES})
                 self.assertEqual(_still_dated(targets, old_ns), expected_kept)
+
+
+def _six_seventeen_on_december_7_in(tz):
+    return datetime(2026, 12, 7, 6, 17, tzinfo=tz)
+
+
+def _river_and_otter(queue):
+    _queue_with_post(queue, "2026-12-05-river.txt", TWO_DAYS_AGO_POST)
+    (queue / "posts" / "2026-11-07-otter.txt").write_bytes(THIRTY_DAYS_AGO_POST)
+    (queue / "img" / "otter.jpg").write_bytes(OTTER_BYTES)
+
+
+def _two_invalid_posts(queue):
+    _queue_with_post(queue, "2026-12-07-a-river.txt")
+    bad_date = TODAY_POST.replace(b"date: 2026-12-07", b"date: 2026-12-7")
+    (queue / "posts" / "2026-12-07-crane.txt").write_bytes(bad_date)
+    (queue / "posts" / "2026-12-08-heron.txt").write_bytes(TOMORROW_POST.replace(b"title:", b"titel:"))
+
+
+def _run_main(argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = main(argv)
+    return code, out.getvalue(), err.getvalue()
+
+
+class ReleaseCliTest(unittest.TestCase):
+    def test_the_cli_prints_released_held_or_nothing_due_and_errors_on_stderr_with_exit_0_or_1(self):
+        at_0617 = ["--now", "2026-12-07T06:17:00-08:00"]
+        cases = (
+            (
+                "a release and a held post",
+                _river_and_otter,
+                at_0617,
+                (
+                    0,
+                    "released posts/2026-12-05-river.txt\n"
+                    "held: posts/2026-11-07-otter.txt dated 2026-11-07; run with backfill to release\n",
+                    "",
+                ),
+            ),
+            (
+                "backfill",
+                _river_and_otter,
+                [*at_0617, "--backfill"],
+                (0, "released posts/2026-11-07-otter.txt\nreleased posts/2026-12-05-river.txt\n", ""),
+            ),
+            (
+                "invalid queue",
+                _two_invalid_posts,
+                at_0617,
+                (
+                    1,
+                    "",
+                    "queue/posts/2026-12-07-crane.txt: invalid date '2026-12-7'\n"
+                    "queue/posts/2026-12-08-heron.txt: unknown header key 'titel'\n",
+                ),
+            ),
+            ("nothing due", _queue_with_post, ["--now", "2026-12-07T05:17:00-08:00"], (0, "nothing due\n", "")),
+            ("default now is Pacific", _queue_with_post, [], (0, "released posts/river-crossing.txt\n", "")),
+        )
+        for label, make_queue, extra_args, expected in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                queue, blog = Path(temp, "queue"), Path(temp, "blog")
+                make_queue(queue)
+                _empty_blog(blog)
+
+                with mock.patch("release.clock", _six_seventeen_on_december_7_in):
+                    outcome = _run_main(["--queue", str(queue), "--blog", str(blog), *extra_args])
+
+                self.assertEqual(outcome, expected)
 
 
 if __name__ == "__main__":
