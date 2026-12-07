@@ -31,10 +31,10 @@ class CopyError(Exception):
 
 @dataclass(frozen=True)
 class Released:
-    released: tuple
-    unchanged: tuple
-    held: tuple
-    images: tuple
+    released: tuple[str, ...]
+    unchanged: tuple[str, ...]
+    held: tuple[tuple[str, date], ...]
+    images: tuple[str, ...]
 
 
 def release(queue_root, blog_root, now, backfill=False):
@@ -176,7 +176,7 @@ def _released(changed, unchanged, held):
         released=_names(changed),
         unchanged=_names(unchanged),
         held=tuple((name, post.date) for name, post in held),
-        images=tuple(post.image for _, post in changed),
+        images=tuple(sorted(post.image for _, post in changed)),
     )
 
 
@@ -220,12 +220,18 @@ def _report_copy_failure(error):
 
 
 def _arguments(argv):
-    parser = argparse.ArgumentParser(description="Copy due queued posts and their images into the blog.")
+    parser = _ArgumentParser(description="Copy due queued posts and their images into the blog.")
     parser.add_argument("--queue", required=True)
     parser.add_argument("--blog", required=True)
     parser.add_argument("--now", type=datetime.fromisoformat)
     parser.add_argument("--backfill", action="store_true")
     return parser.parse_args(argv)
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(1, f"{self.prog}: error: {message}\n")
 
 
 def _report(outcome):

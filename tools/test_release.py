@@ -5,12 +5,14 @@ import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import FrozenInstanceError, fields
 from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import get_type_hints
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from release import Released, ReleaseError, main, release
+from release import CopyError, Released, ReleaseError, main, release
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 TODAY_POST = (
@@ -538,6 +540,139 @@ def _disk_full_when_writing(file_name):
         return real_copyfile(source, target)
 
     return copyfile
+
+
+def _contract_post(title, day, slug, image):
+    return f"title: {title}\ndate: {day}\nslug: {slug}\nimage: {image}\nalt: {title}\n\nBody.\n".encode()
+
+
+CONTRACT_POSTS = (
+    ("2026-11-07-otter.txt", _contract_post("Otter Tracks", "2026-11-07", "otter-tracks", "otter.jpg"), False),
+    ("2026-11-08-wren.txt", _contract_post("Wren Song", "2026-11-08", "wren-song", "wren.jpg"), False),
+    ("2026-12-06-a-river.txt", _contract_post("River Crossing", "2026-12-06", "river-crossing", "z.jpg"), False),
+    ("2026-12-07-b-heron.txt", _contract_post("Heron Morning", "2026-12-07", "heron-morning", "a.jpg"), False),
+    ("2026-12-07-c-crane.txt", _contract_post("Crane Flight", "2026-12-07", "crane-flight", "crane.jpg"), True),
+    ("2026-12-07-d-elk.txt", _contract_post("Elk Crossing", "2026-12-07", "elk-crossing", "elk.jpg"), True),
+)
+CONTRACT_IMAGES = ("z.jpg", "a.jpg", "crane.jpg", "elk.jpg")
+CONTRACT_RELEASED = Released(
+    released=("posts/2026-12-06-a-river.txt", "posts/2026-12-07-b-heron.txt"),
+    unchanged=("posts/2026-12-07-c-crane.txt", "posts/2026-12-07-d-elk.txt"),
+    held=(("posts/2026-11-07-otter.txt", date(2026, 11, 7)), ("posts/2026-11-08-wren.txt", date(2026, 11, 8))),
+    images=("a.jpg", "z.jpg"),
+)
+CONTRACT_STDOUT = (
+    "released posts/2026-12-06-a-river.txt\n"
+    "released posts/2026-12-07-b-heron.txt\n"
+    "held: posts/2026-11-07-otter.txt dated 2026-11-07; run with backfill to release\n"
+    "held: posts/2026-11-08-wren.txt dated 2026-11-08; run with backfill to release\n"
+)
+CONTRACT_TYPES = {
+    "released": tuple[str, ...],
+    "unchanged": tuple[str, ...],
+    "held": tuple[tuple[str, date], ...],
+    "images": tuple[str, ...],
+}
+AT_0617 = ["--now", "2026-12-07T06:17:00-08:00"]
+NOT_A_TIME = "argument --now: invalid fromisoformat value: 'yesterday'"
+
+
+def _contract_trees(temp):
+    queue, blog = Path(temp, "queue"), Path(temp, "blog")
+    (queue / "posts").mkdir(parents=True)
+    (queue / "img").mkdir()
+    _empty_blog(blog)
+    for name, text, already_released in CONTRACT_POSTS:
+        (queue / "posts" / name).write_bytes(text)
+        _write_if(already_released, blog / "posts" / name, text)
+    for image in CONTRACT_IMAGES:
+        (queue / "img" / image).write_bytes(image.encode())
+        _write_if(image in ("crane.jpg", "elk.jpg"), blog / "notes" / "img" / image, image.encode())
+    return queue, blog
+
+
+def _write_if(wanted, path, content):
+    if wanted:
+        path.write_bytes(content)
+
+
+def _contract_release():
+    with tempfile.TemporaryDirectory() as temp:
+        return release(*_contract_trees(temp), datetime(2026, 12, 7, 6, 17, tzinfo=PACIFIC))
+
+
+def _contract_cli(extra_args, add_to_queue=None, copyfile=shutil.copyfile):
+    with tempfile.TemporaryDirectory() as temp:
+        queue, blog = _contract_trees(temp)
+        if add_to_queue:
+            (queue / "posts" / "2026-12-09-crane.txt").write_bytes(add_to_queue)
+        with mock.patch("release.shutil.copyfile", copyfile):
+            return _run_main(["--queue", str(queue), "--blog", str(blog), *extra_args])
+
+
+def _usage_error(argv, message):
+    err = io.StringIO()
+    with redirect_stderr(err), redirect_stdout(io.StringIO()):
+        code = _exit_code_of(argv)
+    return code, err.getvalue().startswith("usage:"), err.getvalue().endswith(f"error: {message}\n")
+
+
+def _exit_code_of(argv):
+    try:
+        return main(argv)
+    except SystemExit as stop:
+        return stop.code
+
+
+def _assignment_error(target, attribute):
+    try:
+        setattr(target, attribute, ())
+    except (FrozenInstanceError, AttributeError) as error:
+        return type(error)
+    return None
+
+
+class ReleaseContractTest(unittest.TestCase):
+    def test_released_release_error_and_cli_lines_and_exit_codes_hold_the_pinned_contract(self):
+        error = ReleaseError(["queue/posts/b.txt: late", "queue/posts/a.txt: early"])
+
+        outcome = _contract_release()
+
+        with self.subTest("Released fields, types and sorted values"):
+            self.assertEqual(outcome, CONTRACT_RELEASED)
+            self.assertEqual([field.name for field in fields(Released)], list(CONTRACT_TYPES))
+            self.assertEqual(get_type_hints(Released), CONTRACT_TYPES)
+        with self.subTest("every field a tuple, held entries (str, date)"):
+            self.assertEqual({type(getattr(outcome, name)) for name in CONTRACT_TYPES}, {tuple})
+            self.assertEqual({tuple(map(type, entry)) for entry in outcome.held}, {(str, date)})
+        with self.subTest("Released is frozen"):
+            self.assertIs(_assignment_error(outcome, "images"), FrozenInstanceError)
+        with self.subTest("ReleaseError.errors is a sorted read-only tuple"):
+            self.assertEqual(error.errors, ("queue/posts/a.txt: early", "queue/posts/b.txt: late"))
+            self.assertIs(_assignment_error(error, "errors"), AttributeError)
+        with self.subTest("CopyError message"):
+            self.assertEqual(str(CopyError("posts/x.txt", "Disk full")), "posts/x.txt: copy failed: Disk full")
+        with self.subTest("exit 0: released and held lines on stdout"):
+            self.assertEqual(_contract_cli(AT_0617), (0, CONTRACT_STDOUT, ""))
+        with self.subTest("exit 1: validation problems on stderr"):
+            self.assertEqual(
+                _contract_cli(AT_0617, add_to_queue=CRANE_BAD_DATE_POST),
+                (1, "", "queue/posts/2026-12-09-crane.txt: invalid date '2026-12-9'\n"),
+            )
+        with self.subTest("exit 2: a copy failure on stderr"):
+            self.assertEqual(
+                _contract_cli(AT_0617, copyfile=_disk_full_when_writing("a.jpg")),
+                (2, "", "posts/2026-12-07-b-heron.txt: copy failed: No space left on device\n"),
+            )
+        with self.subTest("a usage error (missing --queue or --blog, a bad --now) exits 1 with usage, never 2"):
+            self.assertEqual(
+                [
+                    _usage_error(["--blog", "b"], "the following arguments are required: --queue"),
+                    _usage_error(["--queue", "q"], "the following arguments are required: --blog"),
+                    _usage_error(["--queue", "q", "--blog", "b", "--now", "yesterday"], NOT_A_TIME),
+                ],
+                [(1, True, True)] * 3,
+            )
 
 
 if __name__ == "__main__":
